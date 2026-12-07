@@ -18,7 +18,7 @@ use ptts::synth::{DeviceKind, Quant, SpeechOptions, Synth};
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::{speech_text, stretch, SAMPLE_RATE};
+use crate::{respell, speech_text, stretch, SAMPLE_RATE};
 
 /// A Phonon voice offered for narration: name, file id in the
 /// `gradium/phonon-voices` catalog, accent and gender.
@@ -103,6 +103,13 @@ impl Phonon {
 
     /// Renders text at 24 kHz in `voice` at `speed` (0.5 to 2).
     pub fn synthesize(&mut self, text: &str, voice: &str, speed: f32) -> Result<Vec<f32>> {
+        self.synthesize_take(text, voice, speed, &Take::default())
+    }
+
+    /// `synthesize` with the take's seed or temperature overridden, for the
+    /// pronunciation audit (`tools/pronunciation-audit`). The app always uses
+    /// `Take::default()`.
+    pub fn synthesize_take(&mut self, text: &str, voice: &str, speed: f32, take: &Take) -> Result<Vec<f32>> {
         let voice = if self.voices.iter().any(|name| name == voice) { voice } else { &self.voices[0] };
         let speed = speed.clamp(0.5, 2.0);
         let natural = speed.min(NATURAL_MAX_SPEED);
@@ -114,13 +121,18 @@ impl Phonon {
             self.duration_delta = Some(delta);
         }
 
-        let text = speech_text::prepare(text);
-        if !crate::narrator::has_words(&text) {
+        let prepared = speech_text::prepare(text);
+        if !crate::narrator::has_words(&prepared) {
             return Ok(crate::narrator::scene_break(speed));
         }
         // The same sentence always gets the same take, so going back a
         // sentence replays it as it was rather than a new reading of it.
-        let options = SpeechOptions::default().voice(voice).temperature(TEMPERATURE).seed(seed_for(&text));
+        // The seed comes from the text before respelling, so a change to the
+        // respelling table leaves every other sentence's take as it was.
+        let seed = take.seed.unwrap_or_else(|| seed_for(&prepared));
+        let temperature = take.temperature.unwrap_or(TEMPERATURE);
+        let text = if take.plain { prepared } else { respell::respell(&prepared).into_owned() };
+        let options = SpeechOptions::default().voice(voice).temperature(temperature).seed(seed);
         let samples = self
             .synth
             .say_with(&text, &options)
@@ -129,6 +141,26 @@ impl Phonon {
         debug_assert_eq!(self.synth.sample_rate(), SAMPLE_RATE);
         Ok(if speed > natural { stretch::speed_up(&samples, speed / natural, SAMPLE_RATE) } else { samples })
     }
+}
+
+/// How one rendering may differ from the app's: another seed (a different
+/// take of the same words), another temperature, or `plain` to skip the
+/// respelling table. The default is exactly what the app does.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Take {
+    pub seed: Option<u64>,
+    pub temperature: Option<f32>,
+    pub plain: bool,
+}
+
+/// The text Phonon is given for a sentence.
+pub fn spoken_text(text: &str) -> String {
+    respell::respell(&speech_text::prepare(text)).into_owned()
+}
+
+/// The seed the app uses for a sentence, from the text Phonon is given.
+pub fn app_seed(text: &str) -> u64 {
+    seed_for(&speech_text::prepare(text))
 }
 
 /// Phonon's `duration_delta` for a speaking speed, from measurements: 0 is

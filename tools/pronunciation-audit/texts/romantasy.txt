@@ -1,0 +1,386 @@
+# Modern romantasy-style prose and dialogue, written for this audit (not from
+# any book). One sentence per line; lines starting with # are skipped.
+# It packs in what indie romantasy and ARCs are full of: contractions, banter,
+# heteronyms, literary words that are easy to get wrong, shouting, stutters,
+# ellipses and front-matter.
+
+# Heteronyms, each in both senses where it has two.
+She read the letter twice before she let herself believe it.
+I'll read it to you tonight, if you promise not to laugh.
+He had read every book in the library by the time he was twelve.
+The lead in the old window frames had gone soft and gray.
+You lead, I'll follow, and if we die, I'm blaming you.
+A single tear slid down her cheek, and she hated him for seeing it.
+Don't tear the map, it's the only one we have.
+He tore the sleeve of his shirt and bound the wound with it.
+The wound in his side had reopened, and the bandage was soaked through.
+She wound the ribbon around her wrist until her fingers went numb.
+I can't live like this, waiting for you to decide whether I'm worth it.
+The wire was live, and it hissed when it touched the water.
+He gave a low bow, all mockery and grace.
+She drew the bow back until the string kissed her cheek.
+There was a silk bow in her hair, crooked from the ride.
+Close the door before someone hears us.
+He was close enough that she could smell the rain on his coat.
+Give me one minute, and I'll tell you everything.
+The changes were minute, but she noticed every one of them.
+The wind howled through the broken shutters all night.
+Wind the clock before you go, or it'll stop by morning.
+The doves on the roof scattered when the gate slammed.
+He dove into the lake without a second thought.
+She does not need saving, and she would like you to stop trying.
+The does watched from the edge of the clearing, ears flicking.
+They would desert the camp before dawn if the scouts were right.
+The desert stretched gold and endless in every direction.
+I object, she said, to being kidnapped before breakfast.
+The object on the altar pulsed with a slow red light.
+He refused to present the gift until the court was silent.
+There was no present he could give her that would make this right.
+I refuse to apologize for something I'd do again.
+The refuse from the kitchens was dumped behind the stables.
+She was content to sit by the fire and say nothing at all.
+The content of the letter was worse than she had feared.
+He tried to row them across, but the current was too strong.
+They had a terrible row over breakfast and did not speak until noon.
+The farmers sow their fields in spring, long before the rains.
+The sow and her piglets slept in the shade of the barn.
+She played the bass line on the old piano, slow and mournful.
+He caught a bass in the river and cooked it over the coals.
+Use the back door, the guards never watch it.
+There's no use crying over a man who never cried over you.
+She could not refuse him, and that was the whole problem.
+They had to wind their way through the market before the bells rang.
+He'd been invalid since the war, but his mind was sharp as ever.
+The contract was invalid the moment he forged her signature.
+The entrance to the hall was carved with a hundred sleeping dragons.
+The music seemed to entrance the whole room.
+She could polish a blade until it reflected the moon.
+The Polish ambassador bowed over her hand.
+He'll resume his duties when the healer says he can stand.
+The cellar smelled of damp stone and old sewer water.
+She would not desert him, not even now.
+The project was finished a week early.
+I project my voice when I'm nervous, it's a terrible habit.
+The record player crackled into life.
+They would record every word she said and use it against her.
+He had a perfect record until he met her.
+Her conduct at the ball was the talk of the city.
+He would conduct the ceremony himself.
+The number of guards had doubled overnight.
+Her fingers were number than the ice beneath them.
+She sat in the front row and refused to look away.
+
+# Words the brief named, in ordinary sentences.
+The ballroom descended into chaos the moment the lights went out.
+He was the epitome of everything she had been taught to fear.
+The colonel rode at the head of the column, silent and grim.
+Her smile was subtle, but he caught it anyway.
+Behind the polished façade of the palace, the court was rotting.
+Behind the polished facade of the palace, the court was rotting.
+Every plan they made went awry within the hour.
+That is not hyperbole, she said, he really did burn down the stables.
+It was an awkward segue, and everyone at the table noticed.
+Her fear was visceral, a fist closing around her lungs.
+The sigil on his wrist flared silver when she touched it.
+The sovereign of the Night Court did not kneel to anyone.
+A wraith drifted between the trees, pale as frost.
+The cavalry thundered down the hill toward the river.
+She drank the sleeping draught and felt the room tilt.
+The lieutenant saluted and backed out of the tent.
+The cold draught from the window made the candles gutter.
+He was a lieutenant colonel by the time he was thirty.
+The wraiths came at midnight, and the sovereign's sigil failed.
+Chaos is a ladder, he said, and smiled like he meant it.
+
+# Other words that small voices often get wrong.
+The debris from the explosion littered the courtyard.
+They agreed to a rendezvous at the old mill after dark.
+She had found her niche among the healers.
+The genre of tales her mother told was always tragedy.
+He checked the gauge and frowned at the falling needle.
+She often wondered what her life would have been without him.
+The island rose out of the mist like the back of a sleeping beast.
+They ate salmon and almonds by the fire.
+The search was thorough, though it found nothing.
+He was tough, but even he flinched at the sound.
+A bough cracked under the weight of the snow.
+She kneaded the dough until her arms ached.
+It was a Wednesday in February when the letters stopped.
+The library smelled of dust, leather and candle smoke.
+It was his prerogative to refuse, and he did.
+He drew his sword in one smooth, silent motion.
+The knight knelt in the mud and did not look up.
+The guilt gnawed at her for weeks.
+She whispered a psalm under her breath as the door opened.
+The yacht rocked gently in the harbor.
+He gave her a mischievous grin, and her stomach flipped.
+The ennui of court life was slowly killing her.
+Their liaison was the worst kept secret in the palace.
+You're so naive, he said, but his voice was gentle.
+It was a cliché, but her heart really did stop.
+She sent her résumé to every guild in the city.
+They met at a little café near the river.
+Her fiancé was charming, handsome and utterly boring.
+She had the strangest sense of déjà vu.
+His bourgeois tastes embarrassed his noble cousins.
+It was a coup, and every lord in the room knew it.
+The corps of engineers arrived at dawn.
+Her debut at court was a disaster.
+The buffet was laden with roasted pheasant and sugared plums.
+There was an instant rapport between them, and it frightened her.
+The lingerie was silk and lace and absolutely ridiculous.
+The scene was macabre, bodies strung up along the wall.
+They sailed straight into the maelstrom.
+The melee spilled out into the street.
+He sounded nonchalant, but his hands were shaking.
+She wanted to be omnipotent, just for one day.
+He bowed with a panache that made the ladies sigh.
+The bargain shifted the whole paradigm of the war.
+The ship was moored at the quay.
+He was a rogue, a liar and a thief, and she adored him.
+Someone had tried to sabotage the wedding.
+She found solace in the quiet of the stables.
+They served lemon sorbet between the courses.
+Her suite overlooked the gardens.
+The wave rose like a tsunami over the harbor wall.
+Her memory of that night was vague at best.
+She was vehement in her refusal.
+The viscount bowed stiffly and left without a word.
+The archipelago stretched for a hundred miles.
+Her voice was ethereal, almost not of this world.
+They sat by the hearth until the fire burned down.
+He was heir to a kingdom that no longer existed.
+It is an honor, Your Majesty.
+It took an hour to reach the gates.
+The kiln glowed orange in the dark.
+Lichen grew thick on the northern wall.
+She wore a gown of mauve silk.
+He missed every nuance of the conversation.
+The wine was too sweet for her palate.
+He had a penchant for trouble.
+There was a plethora of suitors, and she wanted none of them.
+It was a poignant moment, and nobody spoke.
+He was honored posthumously for his courage.
+It was a quixotic quest, and they both knew it.
+Her grandmother's recipe called for twice that much butter.
+They laid him in the sepulchre at dusk.
+She could see every sinew in his forearm as he gripped the reins.
+He sought her out in the crowd.
+The garden smelled of thyme and rosemary.
+The tomb had been sealed for a thousand years.
+They had been reduced to begging for victuals.
+His jaw was clenched so hard it looked painful.
+Her heart was pounding, and she couldn't breathe.
+He smirked, and she wanted to slap him.
+She scoffed and turned away.
+He growled low in his throat.
+Her breath hitched.
+She was utterly, irrevocably his.
+It was inevitable, and she resented it.
+The queen's decree was irrevocable.
+She was indefatigable, even after three days without sleep.
+He spoke with a quiet authority that brooked no argument.
+The atmosphere in the room was suffocating.
+She had an insatiable curiosity that would get her killed.
+His gaze was inscrutable.
+She was the antithesis of everything the court valued.
+The silence was deafening.
+The castle was labyrinthine, all twisting halls and dead ends.
+The sky was a brilliant cerulean.
+Obsidian towers rose from the sea.
+The gilded doors swung open.
+Her eyes were the color of molten gold.
+His voice was a low, velvety rumble.
+She was ravenous after the long ride.
+The pain was excruciating.
+Her hands were trembling.
+He looked at her with undisguised hunger.
+Her pulse fluttered at the base of her throat.
+He was unequivocally the most annoying man alive.
+The awkwardness was palpable.
+She felt a pang of remorse.
+She had an uncanny ability to find trouble.
+The poison was insidious, slow and patient.
+He was ruthless, and she admired it more than she should.
+She was unapologetically herself.
+His lips quirked in a half smile.
+The banter between them was relentless.
+
+# Fantasy-world words used in plain English.
+The fae do not lie, but they rarely tell the truth.
+The Fae courts had been at war for a thousand years.
+She was half faerie, and the iron burned her.
+He wore a glamour that made him look almost human.
+The mating bond snapped into place, and she gasped.
+The Seelie Court was all light and lies.
+The Unseelie king smiled with too many teeth.
+The High Lord rose from his throne.
+Mortals were not allowed past the wall.
+The immortal stared at her as if she were a puzzle.
+Golden ichor dripped from the wound in his side.
+A wyvern circled above the ruined keep.
+The solstice was three nights away.
+The prophecy was clear, and she hated every word of it.
+The necromancer raised his staff, and the dead began to stir.
+The witch's familiar was a black cat with one white paw.
+The runes along the blade glowed faintly blue.
+The portal shimmered and collapsed.
+The dragon's scales were the color of old blood.
+The elixir tasted of honey and ash.
+The alchemist measured the powder with shaking hands.
+The oracle spoke in riddles, as oracles do.
+The phoenix rose from the ashes, screaming.
+The sorceress lifted one hand, and the storm obeyed.
+The chalice was carved from a single piece of crystal.
+The scepter was heavier than it looked.
+The tapestry showed a battle no one remembered.
+The mercenary counted the coins twice.
+The archer nocked another arrow.
+The chamberlain cleared his throat.
+The seneschal bowed and withdrew.
+The harbinger of the storm was a single black bird.
+The citadel had never fallen.
+The bastion held for nine days.
+The parapet crumbled under the dragon's weight.
+The battlements were lined with archers.
+The ramparts were slick with rain.
+The catacombs ran beneath the whole city.
+The crypt was colder than the grave.
+The reliquary held a single finger bone.
+The sanctum was forbidden to all but the priests.
+The cathedral bells rang for an hour.
+The apothecary sold poisons under the counter.
+
+# Contractions and banter.
+"You're impossible," she said. "Absolutely impossible."
+"I've been called worse," he said. "Usually by you."
+"Don't you dare," she whispered. "I won't forgive you."
+"We'll see about that," he murmured.
+"I'd rather die," she snapped. "Again."
+"You'd miss me," he said. "Admit it."
+"I wouldn't miss you if you fell off a cliff."
+"That's not a no," he said, grinning.
+"Who's going to stop me? You?"
+"It's not like I wanted to save you," she muttered.
+"You shouldn't have come," he said. "But I'm glad you did."
+"They'll kill us both," she said. "And it'll be your fault."
+"I'm not scared of you," she lied.
+"Aren't you tired of lying to me?"
+"Isn't it obvious?" he asked. "I'm in love with you."
+"Couldn't you have knocked?"
+"Wouldn't you like to know," he drawled.
+"Mightn't we try the other door?"
+"Y'all are going to get us killed."
+"Ma'am, the carriage is ready."
+"Gods, you're insufferable."
+"Hells, I didn't think you'd actually do it."
+"Mine," he growled.
+"Say it again," she whispered.
+"Make me," she said, lifting her chin.
+"Oh, sweetheart, you have no idea."
+"Little thief," he said softly. "What did you take this time?"
+"Shut up and kiss me."
+"Nope. Absolutely not. Never."
+"Fine. Whatever. I don't care."
+"Okay, okay, I get it."
+"Wait, what?"
+"Wait—what do you mean, married?"
+"I... I don't know what to say."
+"I-I didn't mean it like that."
+"No. No, no, no."
+"NO!" she screamed.
+"Get OUT of my room!"
+"I said STOP."
+"You did WHAT?"
+"Run!"
+"Why are you looking at me like that?!"
+"Seriously?!"
+"Mmm," he hummed against her neck.
+"Hmm," she said. "Interesting."
+"Ugh, not again."
+"Oh my gods."
+"Nooo, not the cake."
+"Ow! That hurt!"
+"Shh, someone's coming."
+"Well, well, well. Look who's back."
+"Tsk, tsk. Such language."
+"Ha! I knew it."
+"Uh-huh. Sure you did."
+"Er, I think we're lost."
+"Pfft. Amateurs."
+"Psst, over here."
+
+# Typical sentences of a modern romantasy chapter.
+My heart stutters in my chest when he steps into the light.
+I don't know whether to kiss him or kill him.
+He's the last person I should want, and the only one I do.
+The bond hums between us, warm and insistent.
+I tell myself it's the wine, but it isn't.
+His thumb brushes my lower lip, and every thought I had disappears.
+I hate him. I hate him so much I can't breathe.
+I should walk away. I don't.
+His voice drops an octave, and my knees go weak.
+I swallow hard and look anywhere but at him.
+The corner of his mouth tips up in a lazy smirk.
+Heat floods my cheeks.
+I roll my eyes so hard it almost hurts.
+He leans in, and the world narrows to the space between us.
+Something wicked glints in his eyes.
+I'm not going to cry. Not in front of him.
+The training ring smells of sweat and steel.
+My blade meets his with a crack that echoes off the walls.
+He disarms me in three moves, and I want to scream.
+"Again," he says. "And this time, try not to die."
+I wake to sunlight and the smell of coffee.
+The kitchen is empty except for a note in his slanted handwriting.
+Gone to the war council. Don't do anything stupid.
+I crumple the note and do something stupid.
+The market is loud and crowded and smells of spice.
+A child darts between the stalls with a stolen apple.
+The guards are everywhere, their silver armor flashing.
+I keep my hood up and my head down.
+By the time I reach the bridge, I know I'm being followed.
+I'm not the girl I was when I came here.
+I've lied, stolen and killed to survive this place.
+And I'd do it all again.
+My mother used to say that every story has a price.
+I never asked what mine would cost.
+The night air bites at my skin.
+Stars wheel overhead, cold and indifferent.
+Somewhere below, a wolf howls.
+The last thing I see before the darkness takes me is his face.
+When I open my eyes, I'm in a bed that isn't mine.
+"You're awake," he says from the doorway.
+"How long was I out?"
+"Three days."
+"Three days?" I sit up too fast, and the room spins.
+"Easy," he says, crossing to me. "You lost a lot of blood."
+
+# Front matter and ARC text.
+This is an uncorrected advance reader copy. Not for resale.
+Please do not quote for publication until checked against the final printed book.
+Content warnings are listed at the back of this book.
+This book contains mature themes, including violence, death and explicit sexual content.
+For everyone who fell in love with the villain.
+Copyright 2025 by the author. All rights reserved.
+No part of this book may be reproduced without written permission from the publisher.
+This is a work of fiction. Names, characters, places and incidents are the products of the author's imagination.
+Cover design by the author. Map by the author.
+First edition, March 2026.
+Acknowledgments
+About the Author
+Also by the Author
+Pronunciation Guide
+Glossary of Terms
+Prologue
+Chapter One
+Chapter Twenty-Seven
+Epilogue
+Bonus Chapter
+Part One: The Thorn
+Part Two: The Crown
+Book Two of the Shadow Court series.
+She lives in Oregon with her husband, two kids and an unreasonable number of cats.
+If you enjoyed this book, please consider leaving a review.
+Sign up for the newsletter to get the bonus epilogue.
+Follow her on Instagram and TikTok for updates.

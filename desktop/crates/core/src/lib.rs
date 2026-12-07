@@ -11,6 +11,7 @@ pub mod models;
 pub mod pdf;
 pub mod phonon;
 pub mod pronounce;
+pub mod respell;
 pub mod speech_text;
 pub mod stretch;
 pub mod text;

@@ -1,0 +1,53 @@
+# Heteronyms: Whisper writes both readings the same way, so it cannot tell
+# whether the right one was said. These are checked with a phoneme
+# recogniser instead (phonemes.py). Columns, tab separated:
+# word	right reading	wrong reading	sentence
+# Readings are in the recogniser's espeak IPA, one symbol per phoneme.
+read	ɹ ɛ d	ɹ iː d	She read the letter twice before she let herself believe it.
+read	ɹ iː d	ɹ ɛ d	I'll read it to you tonight, if you promise not to laugh.
+read	ɹ ɛ d	ɹ iː d	He had read every book in the library by the time he was twelve.
+lead	l ɛ d	l iː d	The lead in the old window frames had gone soft and gray.
+lead	l iː d	l ɛ d	You lead, I'll follow, and if we die, I'm blaming you.
+tear	t ɪ ɹ	t ɛ ɹ	A single tear slid down her cheek, and she hated him for seeing it.
+tear	t ɛ ɹ	t ɪ ɹ	Don't tear the map, it's the only one we have.
+wound	w uː n d	w aʊ n d	The wound in his side had reopened, and the bandage was soaked through.
+wound	w aʊ n d	w uː n d	She wound the ribbon around her wrist until her fingers went numb.
+wound	w uː n d	w aʊ n d	He tore the sleeve of his shirt and bound the wound with it.
+live	l ɪ v	l aɪ v	I can't live like this, waiting for you to decide whether I'm worth it.
+live	l aɪ v	l ɪ v	The wire was live, and it hissed when it touched the water.
+bow	b aʊ	b oʊ	He gave a low bow, all mockery and grace.
+bow	b oʊ	b aʊ	She drew the bow back until the string kissed her cheek.
+bow	b oʊ	b aʊ	There was a silk bow in her hair, crooked from the ride.
+bows	b aʊ z	b oʊ z	She bows her head and waits for the king to speak.
+bows	b aʊ z	b oʊ z	He bows to the queen and steps back into the crowd.
+close	k l oʊ z	k l oʊ s	Close the door before someone hears us.
+close	k l oʊ s	k l oʊ z	He was close enough that she could smell the rain on his coat.
+minute	m ɪ n ɪ t	m aɪ n uː t	Give me one minute, and I'll tell you everything.
+minute	m aɪ n uː t	m ɪ n ɪ t	The changes were minute, but she noticed every one of them.
+wind	w ɪ n d	w aɪ n d	The wind howled through the broken shutters all night.
+wind	w aɪ n d	w ɪ n d	Wind the clock before you go, or it'll stop by morning.
+wind	w aɪ n d	w ɪ n d	They had to wind their way through the market before the bells rang.
+wind	w aɪ n d	w ɪ n d	Wind the rope around the post, and pull it tight.
+wind	w aɪ n d	w ɪ n d	The road began to wind up into the hills.
+doves	d ʌ v z	d oʊ v z	The doves on the roof scattered when the gate slammed.
+dove	d oʊ v	d ʌ v	He dove into the lake without a second thought.
+does	d ʌ z	d oʊ z	She does not need saving, and she would like you to stop trying.
+does	d oʊ z	d ʌ z	The does watched from the edge of the clearing, ears flicking.
+row	ɹ oʊ	ɹ aʊ	He tried to row them across, but the current was too strong.
+row	ɹ aʊ	ɹ oʊ	They had a terrible row over breakfast and did not speak until noon.
+row	ɹ oʊ	ɹ aʊ	She sat in the front row and refused to look away.
+sow	s oʊ	s aʊ	The farmers sow their fields in spring, long before the rains.
+sow	s aʊ	s oʊ	The sow and her piglets slept in the shade of the barn.
+bass	b eɪ s	b æ s	She played the bass line on the old piano, slow and mournful.
+bass	b æ s	b eɪ s	He caught a bass in the river and cooked it over the coals.
+bass	b æ s	b eɪ s	He caught a bass and two trout before noon.
+bass	b æ s	b eɪ s	They had bass for supper and bread from the market.
+use	j uː z	j uː s	Use the back door, the guards never watch it.
+use	j uː s	j uː z	There's no use crying over a man who never cried over you.
+number	n ʌ m ɚ	n ʌ m b ɚ	Her fingers were number than the ice beneath them.
+polish	p ɑː l ɪ ʃ	p oʊ l ɪ ʃ	She could polish a blade until it reflected the moon.
+Polish	p oʊ l ɪ ʃ	p ɑː l ɪ ʃ	The Polish ambassador bowed over her hand.
+desert	d ɛ z ɚ t	d ɪ z ɜː t	The desert stretched gold and endless in every direction.
+desert	d ɪ z ɜː t	d ɛ z ɚ t	She would not desert him, not even now.
+refuse	ɹ ɪ f j uː z	ɹ ɛ f j uː s	I refuse to apologize for something I'd do again.
+refuse	ɹ ɛ f j uː s	ɹ ɪ f j uː z	The refuse from the kitchens was dumped behind the stables.
