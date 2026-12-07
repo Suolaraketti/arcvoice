@@ -5,8 +5,8 @@ import SwiftUI
 /// one tap away on every row.
 struct ArcListView: View {
     @EnvironmentObject private var tracker: TrackerStore
+    @EnvironmentObject private var nav: TrackerNavigation
 
-    @State private var path: [UUID] = []
     @State private var search = ""
     @State private var stageFilter: ArcStage?
     /// A trope's key (`ArcEntry.tropeKey`).
@@ -20,7 +20,7 @@ struct ArcListView: View {
     @State private var copied: String?
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $nav.arcPath) {
             content
                 .navigationTitle("ARCs")
                 .searchable(text: $search, prompt: "Title, author, trope, hashtag")
@@ -53,8 +53,8 @@ struct ArcListView: View {
                         }
                     }
                 }
-                .navigationDestination(for: UUID.self) { id in
-                    ArcDetailView(entryID: id)
+                .navigationDestination(for: TrackerDestination.self) { destination in
+                    TrackerDestinationView(destination: destination)
                 }
                 // The bar follows the player by itself, so this screen does
                 // not have to (see `NowReadingBar`).
@@ -62,12 +62,17 @@ struct ArcListView: View {
                     NowReadingBar(inset: true)
                 }
         }
+        // On the stack, not its first screen: screens opened on top need it too.
+        .environment(\.pushTracker, PushTrackerAction { nav.push($0, in: \.arcPath) })
+        .onChange(of: tracker.data.entries.count + tracker.data.teams.count + tracker.data.programs.count) { _, _ in
+            nav.prune(keeping: tracker.data)
+        }
         .sheet(item: $importing) { request in
             ImportNotesView(initialText: request.text)
         }
         .sheet(item: $addingLink) { request in
             AddFromLinkView(initialLink: request.link) { id in
-                path.append(id)
+                nav.arcPath.append(.arc(id))
             }
         }
         .sheet(isPresented: $showingChecklist) {
@@ -142,7 +147,7 @@ struct ArcListView: View {
     private func row(_ entry: ArcEntry) -> some View {
         HStack(spacing: 12) {
             Button {
-                path.append(entry.id)
+                nav.arcPath.append(.arc(entry.id))
             } label: {
                 ArcRow(entry: entry)
             }
@@ -350,7 +355,7 @@ struct ArcListView: View {
 
     private func addEntry() {
         let entry = tracker.addEntry()
-        path.append(entry.id)
+        nav.arcPath.append(.arc(entry.id))
     }
 
     #if DEBUG
@@ -378,7 +383,7 @@ struct ArcListView: View {
         }
         if let title = defaults.string(forKey: "ArcsOpen"),
            let entry = tracker.data.entries.first(where: { ArcEntry.matchKey($0.title) == ArcEntry.matchKey(title) }) {
-            path = [entry.id]
+            nav.arcPath = [.arc(entry.id)]
         }
     }
     #endif
@@ -394,8 +399,8 @@ private struct LinkRequest: Identifiable {
     var link = ""
 }
 
-/// One ARC in the list: cover, title, author, and what is due.
-private struct ArcRow: View {
+/// One ARC in a list: cover, title, author, and what is due.
+struct ArcRow: View {
     let entry: ArcEntry
 
     var body: some View {

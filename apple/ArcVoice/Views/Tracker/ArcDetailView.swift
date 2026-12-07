@@ -31,6 +31,7 @@ private struct ArcEditor: View {
         Form {
             header
             ReadingSection(entry: $entry, copied: $copied)
+            TeamsAndPostsSection(entry: entry)
             datesSection
             promoSection
             postingSection
@@ -84,8 +85,10 @@ private struct ArcEditor: View {
         }
         .onDisappear {
             // A new ARC left without a word in it was not meant.
-            let untouched = entry.title.trimmingCharacters(in: .whitespaces).isEmpty
-                && entry.author.isEmpty && entry.pictures.isEmpty && entry.notes.isEmpty
+            // The author alone does not count: "Add an ARC by…" on a team's
+            // page fills it in.
+            let untouched = entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && entry.pictures.isEmpty && entry.notes.isEmpty
                 && entry.reviewDraft.isEmpty && entry.tropes.isEmpty && entry.release.isEmpty
                 && entry.linkedBookID == nil && entry.links.isEmpty && entry.reviewBy == nil
             if untouched { tracker.delete(entry.id) }
@@ -388,6 +391,90 @@ private struct ReadingSection: View {
         } label: {
             Label(label, systemImage: "books.vertical")
         }
+    }
+}
+
+/// The author's street team and the posts planned for this book, each a
+/// tap away. Found by the author's name; nothing has to be linked by hand.
+private struct TeamsAndPostsSection: View {
+    @EnvironmentObject private var tracker: TrackerStore
+    @Environment(\.pushTracker) private var push
+    let entry: ArcEntry
+
+    var body: some View {
+        let teams = tracker.data.teams(for: entry)
+        let posts = tracker.data.posts(for: entry)
+        let author = entry.author.trimmingCharacters(in: .whitespaces)
+        if !teams.isEmpty || !posts.isEmpty || !author.isEmpty {
+            Section {
+                ForEach(teams) { team in
+                    TrackerLinkRow(destination: .team(team.id)) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(team.name.isEmpty ? "Street team" : team.name)
+                                Text("Street team")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "person.3")
+                        }
+                    }
+                }
+                ForEach(posts, id: \.post.id) { item in
+                    TrackerLinkRow(destination: .program(item.program.id)) {
+                        PlannedPostLine(program: item.program, post: item.post)
+                    }
+                }
+                if teams.isEmpty, !author.isEmpty {
+                    Button {
+                        let team = StreetTeam(name: "\(author)\u{2019}s street team", author: author)
+                        tracker.data.teams.append(team)
+                        push(.team(team.id))
+                    } label: {
+                        Label("Add \(author)\u{2019}s street team", systemImage: "person.3")
+                    }
+                }
+            } header: {
+                Text(posts.isEmpty ? "Street team" : "Street team and posts")
+            } footer: {
+                if !posts.isEmpty {
+                    Text("Posts in your influencer programs that name \(author.isEmpty ? "this book" : author) show here.")
+                }
+            }
+        }
+    }
+}
+
+/// A post planned in a program, on the ARC's page: what, when, and where.
+private struct PlannedPostLine: View {
+    let program: InfluencerProgram
+    let post: ScheduledPost
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(post.label.isEmpty ? "Post" : post.label), \(day)")
+                    .foregroundStyle(post.done ? .secondary : .primary)
+                Text(post.done ? "Posted \u{00B7} \(programName)" : programName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: post.done ? "checkmark.circle.fill" : "calendar")
+                .foregroundStyle(post.done ? Color.green : Color.accentColor)
+        }
+    }
+
+    private var programName: String {
+        program.name.isEmpty ? "Influencer program" : program.name
+    }
+
+    /// "Dec 14", with the year when it is not this one.
+    private var day: String {
+        Calendar.current.isDate(post.date, equalTo: Date(), toGranularity: .year)
+            ? post.date.formatted(.dateTime.month(.abbreviated).day())
+            : post.date.formatted(.dateTime.month(.abbreviated).day().year())
     }
 }
 

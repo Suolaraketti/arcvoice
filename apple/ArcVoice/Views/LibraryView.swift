@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var tracker: TrackerStore
+    @EnvironmentObject private var nav: TrackerNavigation
 
     @State private var showingImporter = false
     /// The book in the player, marked in the list.
@@ -104,12 +106,36 @@ struct LibraryView: View {
         } else {
             List {
                 ForEach(library.sortedBooks) { book in
-                    Button {
-                        model.open(book)
-                    } label: {
-                        BookRow(book: book, isCurrent: currentBookID == book.id)
+                    let arc = tracker.data.entry(forBook: book)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Button {
+                            model.open(book)
+                        } label: {
+                            BookRow(book: book, isCurrent: currentBookID == book.id)
+                        }
+                        .buttonStyle(.plain)
+                        if let arc {
+                            // Its own button under the book: the ARC's
+                            // status and what it owes next, leading to its
+                            // page.
+                            Button {
+                                showArc(arc, for: book)
+                            } label: {
+                                ArcLine(arc: arc)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("ARC page, \(arc.stage.label)")
+                            .padding(.bottom, 6)
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .swipeActions(edge: .leading) {
+                        Button {
+                            if let arc { showArc(arc, for: book) } else { trackAsArc(book) }
+                        } label: {
+                            Label(arc == nil ? "Track as ARC" : "ARC page", systemImage: "checklist")
+                        }
+                        .tint(.blue)
+                    }
                     .swipeActions {
                         Button(role: .destructive) {
                             model.delete(book)
@@ -119,6 +145,19 @@ struct LibraryView: View {
                     }
                     // Right click on a Mac, long press on an iPhone.
                     .contextMenu {
+                        if let arc {
+                            Button {
+                                showArc(arc, for: book)
+                            } label: {
+                                Label("ARC page", systemImage: "checklist")
+                            }
+                        } else {
+                            Button {
+                                trackAsArc(book)
+                            } label: {
+                                Label("Track as an ARC", systemImage: "checklist")
+                            }
+                        }
                         Button(role: .destructive) {
                             model.delete(book)
                         } label: {
@@ -129,6 +168,65 @@ struct LibraryView: View {
             }
             .listStyle(.plain)
         }
+    }
+}
+
+extension LibraryView {
+    /// Opens the book's ARC page. An ARC found by its title only is linked
+    /// to the book now, so the two stay together if either is renamed.
+    fileprivate func showArc(_ arc: ArcEntry, for book: Book) {
+        TrackerLinks.show(arc, for: book, tracker: tracker, nav: nav)
+    }
+
+    fileprivate func trackAsArc(_ book: Book) {
+        TrackerLinks.track(book, tracker: tracker, nav: nav)
+    }
+}
+
+/// Going from a library book to its ARC page, shared by the library and
+/// the reader.
+@MainActor
+enum TrackerLinks {
+    static func show(_ arc: ArcEntry, for book: Book, tracker: TrackerStore, nav: TrackerNavigation) {
+        if arc.linkedBookID != book.id {
+            tracker.binding(for: arc.id)?.wrappedValue.linkedBookID = book.id
+        }
+        nav.showArc(arc.id)
+    }
+
+    /// Starts tracking a library book as an ARC and opens its new page.
+    static func track(_ book: Book, tracker: TrackerStore, nav: TrackerNavigation) {
+        var entry = tracker.addEntry(title: book.title)
+        entry.linkedBookID = book.id
+        tracker.binding(for: entry.id)?.wrappedValue = entry
+        nav.showArc(entry.id)
+    }
+}
+
+/// A library book's ARC in one line: status, what is due, and the arrow
+/// to its page.
+private struct ArcLine: View {
+    let arc: ArcEntry
+
+    var body: some View {
+        HStack(spacing: 8) {
+            StageBadge(stage: arc.stage)
+            if let due = arc.nextDue() {
+                Text(DueText.phrase(for: due, entry: arc))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(DueText.urgency(for: due))
+                    .lineLimit(1)
+            } else {
+                Text("ARC page")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
     }
 }
 

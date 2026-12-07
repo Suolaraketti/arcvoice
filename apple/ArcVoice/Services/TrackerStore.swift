@@ -249,7 +249,7 @@ final class TrackerStore: ObservableObject {
 
     /// The library book with the same title, if there is one: the book she
     /// most likely means when linking an ARC to what she is reading.
-    static func suggestedBook(for entry: ArcEntry, in books: [Book]) -> Book? {
+    nonisolated static func suggestedBook(for entry: ArcEntry, in books: [Book]) -> Book? {
         let key = ArcEntry.matchKey(entry.title)
         guard key.count >= 3 else { return nil }
         if let exact = books.first(where: { ArcEntry.matchKey($0.title) == key }) { return exact }

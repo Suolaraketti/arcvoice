@@ -64,6 +64,9 @@ struct ReaderView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
+                ArcPageButton()
+            }
+            ToolbarItem(placement: .primaryAction) {
                 SettingsMenu(showGuide: { showingGuide = true })
             }
         }
@@ -670,5 +673,39 @@ private struct SettingsMenu: View {
             Label("Voice and battery", systemImage: "slider.horizontal.3")
         }
         .onReceive(model.player.$preparedMinutes.removeDuplicates()) { preparedMinutes = $0 }
+    }
+}
+
+/// From the book being read to its ARC page: dates, tropes, the review
+/// draft. A book not tracked yet can be from here. Its own view, so the
+/// reader does not follow the tracker.
+private struct ArcPageButton: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var tracker: TrackerStore
+    @EnvironmentObject private var nav: TrackerNavigation
+
+    @State private var book: Book?
+    @State private var asking = false
+
+    var body: some View {
+        let arc = book.flatMap { tracker.data.entry(forBook: $0) }
+        Button {
+            guard let book else { return }
+            if let arc {
+                TrackerLinks.show(arc, for: book, tracker: tracker, nav: nav)
+            } else {
+                asking = true
+            }
+        } label: {
+            Label(arc == nil ? "Track as an ARC" : "ARC page", systemImage: "checklist")
+        }
+        .confirmationDialog("Track this book as an ARC?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Track as an ARC") {
+                if let book { TrackerLinks.track(book, tracker: tracker, nav: nav) }
+            }
+        } message: {
+            Text("Its ARC page keeps the release and review dates, tropes, hashtags and your review. Reading carries on.")
+        }
+        .onReceive(model.player.$book) { book = $0 }
     }
 }

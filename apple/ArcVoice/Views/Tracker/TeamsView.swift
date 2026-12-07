@@ -3,17 +3,12 @@ import SwiftUI
 /// Street teams and influencer programs she is part of, and her own pages.
 struct TeamsView: View {
     @EnvironmentObject private var tracker: TrackerStore
+    @EnvironmentObject private var nav: TrackerNavigation
 
-    private enum Destination: Hashable {
-        case team(UUID)
-        case program(UUID)
-    }
-
-    @State private var path: [Destination] = []
     @State private var showingImport = false
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $nav.teamPath) {
             content
                 .navigationTitle("Teams")
                 .toolbar {
@@ -22,14 +17,14 @@ struct TeamsView: View {
                             Button {
                                 let program = InfluencerProgram(name: "")
                                 tracker.data.programs.append(program)
-                                path.append(.program(program.id))
+                                nav.teamPath.append(.program(program.id))
                             } label: {
                                 Label("New influencer program", systemImage: "megaphone")
                             }
                             Button {
                                 let team = StreetTeam(name: "")
                                 tracker.data.teams.append(team)
-                                path.append(.team(team.id))
+                                nav.teamPath.append(.team(team.id))
                             } label: {
                                 Label("New street team", systemImage: "person.3")
                             }
@@ -49,17 +44,19 @@ struct TeamsView: View {
                         }
                     }
                 }
-                .navigationDestination(for: Destination.self) { destination in
-                    switch destination {
-                    case .team(let id): TeamDetailView(teamID: id)
-                    case .program(let id): ProgramDetailView(programID: id)
-                    }
+                .navigationDestination(for: TrackerDestination.self) { destination in
+                    TrackerDestinationView(destination: destination)
                 }
                 // The bar follows the player by itself, so this screen does
                 // not have to (see `NowReadingBar`).
                 .safeAreaInset(edge: .bottom) {
                     NowReadingBar(inset: true)
                 }
+        }
+        // On the stack, not its first screen: screens opened on top need it too.
+        .environment(\.pushTracker, PushTrackerAction { nav.push($0, in: \.teamPath) })
+        .onChange(of: tracker.data.entries.count + tracker.data.teams.count + tracker.data.programs.count) { _, _ in
+            nav.prune(keeping: tracker.data)
         }
         .sheet(isPresented: $showingImport) {
             ImportNotesView(initialText: "")
@@ -83,7 +80,7 @@ struct TeamsView: View {
                 if !data.programs.isEmpty {
                     Section("Influencer programs") {
                         ForEach(data.programs) { program in
-                            NavigationLink(value: Destination.program(program.id)) {
+                            NavigationLink(value: TrackerDestination.program(program.id)) {
                                 ProgramRow(program: program)
                             }
                         }
@@ -93,7 +90,7 @@ struct TeamsView: View {
                 if !data.teams.isEmpty {
                     Section("Street teams") {
                         ForEach(data.teams) { team in
-                            NavigationLink(value: Destination.team(team.id)) {
+                            NavigationLink(value: TrackerDestination.team(team.id)) {
                                 TeamRow(team: team, books: books(by: team.author))
                             }
                         }
@@ -180,10 +177,17 @@ private struct TeamEditor: View {
     @Binding var team: StreetTeam
     @State private var confirmingDelete = false
 
-    private var books: [ArcEntry] {
-        let key = ArcEntry.matchKey(team.author)
-        guard !key.isEmpty else { return [] }
-        return tracker.data.entries.filter { ArcEntry.matchKey($0.author) == key }
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.showLibrary) private var showLibrary
+    @Environment(\.pushTracker) private var push
+
+    private var books: [ArcEntry] { tracker.data.entries(by: team.author) }
+
+    /// The book in the library an ARC is, to read it from here.
+    private func libraryBook(for entry: ArcEntry) -> Book? {
+        entry.linkedBookID.flatMap { id in library.books.first { $0.id == id } }
+            ?? TrackerStore.suggestedBook(for: entry, in: library.books)
     }
 
     var body: some View {
@@ -193,14 +197,34 @@ private struct TeamEditor: View {
                     .font(.title3.weight(.semibold))
                 TextField("Author it is for", text: $team.author)
             }
-            if !books.isEmpty {
+            if !team.author.trimmingCharacters(in: .whitespaces).isEmpty {
                 Section("ARCs by \(team.author)") {
                     ForEach(books) { entry in
-                        HStack {
-                            Text(entry.title)
-                            Spacer()
-                            StageBadge(stage: entry.stage)
+                        HStack(spacing: 12) {
+                            if let book = libraryBook(for: entry) {
+                                // Straight to listening.
+                                Button {
+                                    model.open(book)
+                                    showLibrary()
+                                } label: {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.title)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Read \(entry.title)")
+                            }
+                            TrackerLinkRow(destination: .arc(entry.id)) {
+                                ArcRow(entry: entry)
+                            }
                         }
+                    }
+                    Button {
+                        var entry = tracker.addEntry()
+                        entry.author = team.author.trimmingCharacters(in: .whitespaces)
+                        tracker.binding(for: entry.id)?.wrappedValue = entry
+                        push(.arc(entry.id))
+                    } label: {
+                        Label("Add an ARC by \(team.author)", systemImage: "plus")
                     }
                 }
             }
@@ -311,7 +335,7 @@ private struct ProgramEditor: View {
             ForEach(months, id: \.month) { month in
                 Section(month.month.formatted(.dateTime.month(.wide).year())) {
                     ForEach(month.posts) { $post in
-                        PostRow(post: $post)
+                        PostRow(post: $post, books: tracker.data.entries(for: post))
                             .contextMenu {
                                 Button(role: .destructive) {
                                     program.posts.removeAll { $0.id == post.id }
@@ -397,8 +421,39 @@ private struct ProgramEditor: View {
 
 private struct PostRow: View {
     @Binding var post: ScheduledPost
+    /// The ARCs this post is about, found by its label.
+    let books: [ArcEntry]
+
+    @Environment(\.pushTracker) private var push
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            fields
+            // Straight to the book the post is about.
+            ForEach(books.prefix(3)) { entry in
+                Button {
+                    push(.arc(entry.id))
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "book.closed")
+                        Text(entry.title.isEmpty ? "Untitled ARC" : entry.title)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .font(.subheadline)
+                    .padding(.leading, 34)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Open the ARC \(entry.title)")
+            }
+        }
+    }
+
+    private var fields: some View {
         HStack(spacing: 10) {
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { post.done.toggle() }

@@ -90,6 +90,69 @@ struct TrackerFile: Sendable {
     var extras: [String: JSONValue] = [:]
 }
 
+// MARK: - What belongs together
+
+/// Nothing here is stored. An ARC, its author's street team and the posts
+/// planned for it find each other by the author's name, the way her notes
+/// keep them, so they are connected without her having to link anything.
+extension TrackerFile {
+    /// ARCs by this author.
+    func entries(by author: String) -> [ArcEntry] {
+        let key = ArcEntry.matchKey(author)
+        guard !key.isEmpty else { return [] }
+        return entries.filter { ArcEntry.matchKey($0.author) == key }
+    }
+
+    /// The street teams for this ARC's author.
+    func teams(for entry: ArcEntry) -> [StreetTeam] {
+        let key = ArcEntry.matchKey(entry.author)
+        guard !key.isEmpty else { return [] }
+        return teams.filter { ArcEntry.matchKey($0.author) == key }
+    }
+
+    /// The ARCs a planned post is about.
+    func entries(for post: ScheduledPost) -> [ArcEntry] {
+        entries.filter { post.isAbout($0) }
+    }
+
+    /// Posts planned for this ARC in any program, soonest first.
+    func posts(for entry: ArcEntry) -> [(program: InfluencerProgram, post: ScheduledPost)] {
+        programs
+            .flatMap { program in program.posts.filter { $0.isAbout(entry) }.map { (program, $0) } }
+            .sorted { $0.post.date < $1.post.date }
+    }
+
+    /// The ARC that is this library book: the one linked to it, else the
+    /// one with its title.
+    func entry(forBook book: Book) -> ArcEntry? {
+        if let linked = entries.first(where: { $0.linkedBookID == book.id }) { return linked }
+        return entries.first {
+            $0.linkedBookID == nil && TrackerStore.suggestedBook(for: $0, in: [book]) != nil
+        }
+    }
+}
+
+extension ScheduledPost {
+    /// Her notes name a post by the author ("Dahlia", "Taylor") or the
+    /// book. A post is about an ARC when its label has a word of the
+    /// author's name, or starts the title.
+    func isAbout(_ entry: ArcEntry) -> Bool {
+        let words = Self.words(label)
+        guard !words.isEmpty else { return false }
+        if !Set(words).isDisjoint(with: Self.words(entry.author)) { return true }
+        let labelKey = ArcEntry.matchKey(label)
+        return labelKey.count >= 4 && ArcEntry.matchKey(entry.title).hasPrefix(labelKey)
+    }
+
+    /// Words of three letters or more, lowercased: long enough not to match
+    /// on an initial or "of".
+    private static func words(_ text: String) -> [String] {
+        text.lowercased()
+            .components(separatedBy: CharacterSet.letters.inverted)
+            .filter { $0.count >= 3 }
+    }
+}
+
 // MARK: - Reading and writing
 
 extension StreetTeam: Codable {
