@@ -39,20 +39,166 @@ final class ReaderPlayer: ObservableObject {
         currentChapterIndex.map { chapters[$0] }
     }
 
+    /// Page numbers for the open book.
+    @Published private(set) var pagination = Pagination.empty
+
+    /// The page being read, from 1.
+    var currentPage: Int { pagination.page(of: currentIndex) }
+
     /// Jumps to the start of a chapter. Keeps playing if it was playing.
     func play(chapter: Chapter) {
         seek(to: chapter.start)
+    }
+
+    /// Jumps to the top of a page, counted from 1.
+    func seek(toPage page: Int) {
+        seek(to: pagination.firstSentence(ofPage: page))
+    }
+
+    /// The next chapter, or with -1 the start of this one: like a music
+    /// player, "previous" only goes to the chapter before when this one has
+    /// barely begun.
+    func skipChapter(by delta: Int) {
+        guard let current = currentChapterIndex else { return }
+        if delta < 0 {
+            let barelyBegun = currentIndex - chapters[current].start <= 3
+            seek(to: chapters[barelyBegun ? max(0, current - 1) : current].start)
+        } else if current + 1 < chapters.count {
+            seek(to: chapters[current + 1].start)
+        }
     }
     /// True while the sentence that should be playing is still being rendered.
     @Published private(set) var isBuffering = false
     @Published var lastError: String?
 
+    // MARK: - Sleep timer
+
+    enum SleepTimer: Hashable {
+        /// Stops after this many minutes of listening.
+        case minutes(Int)
+        /// Stops when the chapter being read ends.
+        case endOfChapter
+    }
+
+    /// The timer that is running, if any.
+    @Published private(set) var sleepTimer: SleepTimer?
+    /// Minutes of listening left on a timed sleep timer, rounded up.
+    @Published private(set) var sleepMinutesLeft: Int?
+    /// After the sleep timer has stopped the book: the sentence she was on
+    /// when she set it. She was probably asleep before it ran out, and this
+    /// is the way back to the last thing she remembers.
+    @Published private(set) var sleepReturnPoint: Int?
+
+    private var sleepSecondsLeft = 0.0
+    private var sleepSetAt = 0
+    private var sleptAt = 0
+    /// For a timed timer: the last sentence that will be played. Fixed once
+    /// the audio already queued covers the time that is left, so the book
+    /// stops by running out at the end of a sentence, not by being cut off.
+    private var timedFence: Int?
+
+    /// Starts a sleep timer, or with nil cancels it. Time only counts down
+    /// while the book is playing.
+    func setSleepTimer(_ timer: SleepTimer?) {
+        sleepTimer = timer
+        timedFence = nil
+        sleepReturnPoint = nil
+        sleepSetAt = currentIndex
+        if case .minutes(let minutes) = timer {
+            sleepSecondsLeft = Double(minutes) * 60
+            sleepMinutesLeft = minutes
+        } else {
+            sleepSecondsLeft = 0
+            sleepMinutesLeft = nil
+        }
+        // A fence that has gone lets the queue fill again.
+        startPump()
+    }
+
+    /// Goes back to where the sleep timer was set.
+    func returnToSleepPoint() {
+        guard let point = sleepReturnPoint else { return }
+        sleepReturnPoint = nil
+        seek(to: point)
+    }
+
+    func dismissSleepReturnPoint() {
+        sleepReturnPoint = nil
+    }
+
+    /// The last sentence the sleep timer lets play, if it has one yet.
+    private var sleepFence: Int? {
+        switch sleepTimer {
+        case .endOfChapter:
+            guard let chapter = currentChapterIndex else { return nil }
+            return (chapter + 1 < chapters.count ? chapters[chapter + 1].start : sentences.count) - 1
+        case .minutes:
+            return timedFence
+        case nil:
+            return nil
+        }
+    }
+
+    private func countDownSleep(by seconds: Double) {
+        guard case .minutes = sleepTimer else { return }
+        sleepSecondsLeft = max(0, sleepSecondsLeft - seconds)
+        let minutes = max(1, Int((sleepSecondsLeft / 60).rounded(.up)))
+        if sleepMinutesLeft != minutes { sleepMinutesLeft = minutes }
+    }
+
+    /// The sleep timer has run out, at the end of a sentence with nothing
+    /// queued after it.
+    private func fallAsleep() {
+        sleepReturnPoint = sleepSetAt < currentIndex ? sleepSetAt : nil
+        sleptAt = currentIndex
+        sleepTimer = nil
+        sleepMinutesLeft = nil
+        timedFence = nil
+        pause()
+        // Get the next sentences ready for the morning.
+        startPump()
+    }
+
+    // MARK: - Audio prepared ahead
+
+    /// Whether audio is rendered hours ahead while the device is charging,
+    /// so that listening on battery only has to play it back.
+    var preparesAhead = true {
+        didSet {
+            guard preparesAhead != oldValue else { return }
+            if preparesAhead {
+                preparingFailed = false
+                startPump()
+            } else if let prepared {
+                // Turning it off gives the storage back.
+                preparedMinutes = 0
+                Task { await prepared.removeAll() }
+            }
+        }
+    }
+    /// True while audio is being prepared ahead.
+    @Published private(set) var isPreparing = false
+    /// Minutes of audio ready on disk from the sentence being read.
+    @Published private(set) var preparedMinutes = 0
+
+    /// True while sentences are being rendered, for the screen or for later.
+    var isRendering: Bool { pumpTask != nil }
+
+    /// Power was connected, or the phone cooled down: see if there is audio
+    /// to prepare.
+    func powerSourceChanged() {
+        startPump()
+    }
+
     // MARK: - Settings
 
     var voice: String = SpeechEngine.defaultVoice {
         didSet {
-            guard voice != oldValue, book != nil else { return }
+            guard voice != oldValue else { return }
             // Throw away audio already rendered in the old voice.
+            rendered.removeAll()
+            refreshPrepared()
+            guard book != nil else { return }
             seek(to: currentIndex)
         }
     }
@@ -64,6 +210,8 @@ final class ReaderPlayer: ObservableObject {
         didSet {
             rate = min(2.0, max(0.5, rate))
             guard rate != oldValue else { return }
+            rendered.removeAll()
+            refreshPrepared()
             if book != nil { seek(to: currentIndex) }
             updateNowPlaying()
         }
@@ -72,8 +220,10 @@ final class ReaderPlayer: ObservableObject {
     /// Sentences after which a paragraph ends, for a longer pause.
     private(set) var paragraphEnds: Set<Int> = []
 
-    /// Called whenever the reading position changes: book id, sentence index, sentence text.
-    var onPositionChanged: (@MainActor (UUID, Int, String) -> Void)?
+    /// Called whenever the reading position changes: book id, sentence
+    /// index, sentence text, and whether it must be saved right away (a
+    /// pause or a jump) or can wait a few seconds (reading on).
+    var onPositionChanged: (@MainActor (UUID, Int, String, Bool) -> Void)?
 
     // MARK: - Audio graph
 
@@ -86,9 +236,32 @@ final class ReaderPlayer: ObservableObject {
 
     /// Seconds of rendered audio to keep queued ahead of the listener, like a
     /// video player's buffer. Rendering runs about three times faster than
-    /// speech, so the buffer fills quickly, keeps filling while paused, and is
-    /// topped up as it plays.
+    /// speech, so the buffer fills quickly and is topped up as it plays.
     private let bufferAheadSeconds = 30.0
+    /// While paused, only this much is rendered: enough for play to be
+    /// instant, without rendering half a minute of audio for every chapter
+    /// she taps while finding her place. Rendering is what uses the battery.
+    private let pausedBufferSeconds = 10.0
+    /// With this much audio in hand there is no hurry, so rendering runs at
+    /// a background priority, which lets the phone use its efficiency cores.
+    /// Below it, rendering goes back to full speed.
+    private let relaxedBufferSeconds = 14.0
+    /// Whole sentences already rendered in the current voice and speed, by
+    /// sentence. Going back a sentence, or skipping one, plays from here
+    /// instead of rendering the same audio again.
+    private var rendered: [Int: [Float]] = [:]
+    /// The most audio `rendered` keeps: about 90 seconds, 9 MB.
+    private let renderedLimit = Int(SpeechEngine.sampleRate * 90)
+    /// Audio on disk for the open book in the current voice and speed.
+    private var prepared: PreparedAudio?
+    /// How far ahead audio is prepared while charging: three hours, about
+    /// 65 MB.
+    private let preparedAheadSeconds = 3 * 3600.0
+    /// Prepared sentences this far behind the reader are kept, for going back.
+    private let preparedKeepBehind = 30
+    /// Set when prepared audio could not be saved (the phone is full), so
+    /// rendering for later stops until the next book is opened.
+    private var preparingFailed = false
     /// Seconds of audio queued on the player and not yet heard.
     private var queuedSeconds = 0.0
     /// Below this much buffered audio, sentences are rendered a clause at a
@@ -132,6 +305,15 @@ final class ReaderPlayer: ObservableObject {
         self.sentences = sentences
         self.paragraphEnds = paragraphEnds
         self.chapters = chapters
+        self.pagination = Pagination(sentences: sentences, pageCount: book.pageCount)
+        self.rendered.removeAll()
+        self.preparingFailed = false
+        self.preparedMinutes = 0
+        self.sleepTimer = nil
+        self.sleepMinutesLeft = nil
+        self.sleepReturnPoint = nil
+        self.timedFence = nil
+        refreshPrepared()
         self.currentIndex = min(max(0, startIndex), max(0, sentences.count - 1))
         self.nextToSynthesize = currentIndex
         self.state = .paused
@@ -152,6 +334,14 @@ final class ReaderPlayer: ObservableObject {
         sentences = []
         paragraphEnds = []
         chapters = []
+        pagination = .empty
+        rendered.removeAll()
+        prepared = nil
+        preparedMinutes = 0
+        sleepTimer = nil
+        sleepMinutesLeft = nil
+        sleepReturnPoint = nil
+        timedFence = nil
         currentIndex = 0
         state = .idle
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -224,6 +414,8 @@ final class ReaderPlayer: ObservableObject {
         currentIndex = target
         nextToSynthesize = target
         queuedSeconds = 0
+        timedFence = nil
+        isPreparing = false
         isBuffering = wasPlaying
         if state == .finished { state = .paused }
         reportPosition()
@@ -242,32 +434,158 @@ final class ReaderPlayer: ObservableObject {
 
     // MARK: - Rendering pump
 
-    private func startPump() {
+    /// Makes sure `prepared` is the audio on disk for the open book in the
+    /// current voice and speed.
+    private func refreshPrepared() {
+        guard let book else {
+            prepared = nil
+            return
+        }
+        if let prepared, prepared.matches(bookID: book.id, voice: voice, rate: rate) { return }
+        prepared = PreparedAudio(bookID: book.id, voice: voice, rate: rate)
+        preparedMinutes = 0
+    }
+
+    /// Updates how much prepared audio is ready from the reader's position.
+    private func refreshPreparedMinutes(_ cache: PreparedAudio) async {
+        let ready = await cache.secondsReady(from: currentIndex)
+        guard cache === prepared else { return }
+        let minutes = Int(ready / 60)
+        if preparedMinutes != minutes { preparedMinutes = minutes }
+    }
+
+    /// True if audio may be rendered for later right now: on mains power,
+    /// with the phone not running hot.
+    private var canPrepareAhead: Bool {
+        preparesAhead && !preparingFailed && prepared != nil && PowerSource.isPluggedIn && PowerSource.isCool
+    }
+
+    private enum PumpResult {
+        /// Nothing more to render for now.
+        case done
+        /// The buffer ran low during a background-priority run: start again
+        /// at full priority.
+        case hurry
+        /// The buffer is full and there is audio to prepare for later: start
+        /// again at background priority.
+        case relax
+    }
+
+    /// - Parameter relaxed: nil to choose from how much is buffered.
+    private func startPump(relaxed chosen: Bool? = nil) {
         guard pumpTask == nil, book != nil, state == .playing || state == .paused else { return }
         let pumpGeneration = generation
-        pumpTask = Task { [weak self] in
-            await self?.pump(generation: pumpGeneration)
+        let relaxed = chosen ?? (queuedSeconds >= relaxedBufferSeconds)
+        pumpTask = Task(priority: relaxed ? .utility : .userInitiated) { [weak self] in
+            await self?.pump(generation: pumpGeneration, relaxed: relaxed)
         }
     }
 
-    /// Renders until the buffer holds `bufferAheadSeconds` of audio, then
-    /// exits. It is started again each time a buffer finishes playing.
-    ///
-    /// Like a video player, it adapts to how much is buffered. Starting from
-    /// an empty buffer (a new book, a skip, a voice or speed change) or
-    /// running low, sentences are rendered in clause-sized pieces with a short
-    /// first piece, so speech starts within a second and each piece arrives
-    /// before the last one finishes. With a few seconds in hand it renders
-    /// whole sentences again.
-    private func pump(generation pumpGeneration: Int) async {
-        defer {
-            if pumpGeneration == generation { pumpTask = nil }
+    private func pump(generation pumpGeneration: Int, relaxed: Bool) async {
+        let result = await render(generation: pumpGeneration, relaxed: relaxed)
+        guard pumpGeneration == generation else { return }
+        pumpTask = nil
+        switch result {
+        case .done:
+            isPreparing = false
+        case .hurry:
+            isPreparing = false
+            startPump(relaxed: false)
+        case .relax:
+            startPump(relaxed: true)
         }
+    }
+
+    /// True if the player's queue wants the next sentence: the buffer is
+    /// short of its target, and the sleep timer has not fenced it off.
+    private var queueWantsMore: Bool {
+        guard nextToSynthesize < sentences.count else { return false }
+        if let fence = sleepFence, nextToSynthesize > fence { return false }
+        let wanted = state == .playing ? bufferAheadSeconds : pausedBufferSeconds
+        return queuedSeconds < wanted || nextToSynthesize <= currentIndex + 1
+    }
+
+    /// Fills the player's queue up to `bufferAheadSeconds` of audio, then,
+    /// on mains power, prepares audio for later. It is started again each
+    /// time a buffer finishes playing.
+    ///
+    /// Each sentence comes from the cheapest place that has it: memory (she
+    /// just went back a sentence), disk (prepared while charging), and only
+    /// then the voice itself.
+    ///
+    /// Like a video player, rendering adapts to how much is buffered.
+    /// Starting from an empty buffer (a new book, a skip, a voice or speed
+    /// change) or running low, sentences are rendered in clause-sized pieces
+    /// with a short first piece, so speech starts within a second and each
+    /// piece arrives before the last one finishes. With a few seconds in
+    /// hand it renders whole sentences again.
+    private func render(generation pumpGeneration: Int, relaxed: Bool) async -> PumpResult {
+        if let cache = prepared {
+            await refreshPreparedMinutes(cache)
+        }
+        var pruned = false
         while !Task.isCancelled, pumpGeneration == generation, state == .playing || state == .paused {
-            guard nextToSynthesize < sentences.count,
-                  queuedSeconds < bufferAheadSeconds || nextToSynthesize <= currentIndex + 1 else { return }
+            guard queueWantsMore else {
+                // The queue is full. With power to spare, render for later.
+                guard canPrepareAhead, let cache = prepared else { return .done }
+                if !relaxed { return .relax }
+                if !pruned {
+                    pruned = true
+                    await cache.prune(before: currentIndex - preparedKeepBehind)
+                }
+                let wanted = await cache.nextMissing(
+                    from: nextToSynthesize, sentenceCount: sentences.count, limit: preparedAheadSeconds)
+                guard pumpGeneration == generation, !Task.isCancelled, let index = wanted else { return .done }
+                if !isPreparing { isPreparing = true }
+
+                var samples: [Float]
+                do {
+                    samples = try await engine.synthesize(
+                        sentences[index], voice: voice, speed: rate,
+                        after: paragraphEnds.contains(index) ? .paragraph : .sentence)
+                } catch SpeechEngineError.notLoaded {
+                    return .done
+                } catch {
+                    // The same beat of silence it gets when read live.
+                    samples = [Float](repeating: 0, count: Int(SpeechEngine.sampleRate * 0.3))
+                }
+                guard pumpGeneration == generation, !Task.isCancelled else { return .done }
+                guard await cache.store(samples, for: index) else {
+                    if pumpGeneration == generation { preparingFailed = true }
+                    log.error("prepared audio could not be saved; preparing stops for this book")
+                    return .done
+                }
+                guard pumpGeneration == generation else { return .done }
+                await refreshPreparedMinutes(cache)
+                continue
+            }
+            if relaxed, queuedSeconds < relaxedBufferSeconds { return .hurry }
 
             let index = nextToSynthesize
+            // A timed sleep timer: once what is queued covers the time left,
+            // this sentence is the first one that will not be played.
+            if case .minutes = sleepTimer, timedFence == nil, index > currentIndex, queuedSeconds >= sleepSecondsLeft {
+                timedFence = index - 1
+                continue
+            }
+            if let samples = rendered[index] {
+                // Rendered before the listener jumped: play it again as it is.
+                if index == currentIndex { isBuffering = false }
+                waitingSince = nil
+                schedule(samples, index: index, endsSentence: true, generation: pumpGeneration)
+                nextToSynthesize = index + 1
+                continue
+            }
+            if let cache = prepared, let samples = await cache.samples(for: index) {
+                // Prepared while charging: nothing to render.
+                guard pumpGeneration == generation, !Task.isCancelled else { return .done }
+                if index == currentIndex { isBuffering = false }
+                waitingSince = nil
+                schedule(samples, index: index, endsSentence: true, generation: pumpGeneration)
+                nextToSynthesize = index + 1
+                continue
+            }
+            guard pumpGeneration == generation, !Task.isCancelled else { return .done }
             let text = sentences[index]
             let voiceName = voice
             let speed = rate
@@ -281,6 +599,7 @@ final class ReaderPlayer: ObservableObject {
             }
             if index == currentIndex, state == .playing { isBuffering = true }
 
+            var whole: [Float]? = []
             for (number, piece) in pieces.enumerated() {
                 let samples: [Float]
                 let started = ContinuousClock.now
@@ -288,31 +607,53 @@ final class ReaderPlayer: ObservableObject {
                     samples = try await engine.synthesize(piece.text, voice: voiceName, speed: speed, after: piece.after)
                 } catch SpeechEngineError.notLoaded {
                     // Buffering starts again once the voice has loaded.
-                    return
+                    return .done
                 } catch {
                     // One piece the voice cannot read must not stop the book.
                     // Log it and pass over it with a beat of silence.
-                    guard pumpGeneration == generation else { return }
+                    guard pumpGeneration == generation else { return .done }
                     log.error("skipped sentence \(index): \(error.localizedDescription)")
                     samples = [Float](repeating: 0, count: Int(SpeechEngine.sampleRate * 0.3))
+                    whole = nil
                 }
 
                 // A seek, or a voice or speed change, may have happened meanwhile.
-                guard pumpGeneration == generation, !Task.isCancelled else { return }
+                guard pumpGeneration == generation, !Task.isCancelled else { return .done }
                 let took = started.duration(to: .now)
                 let audio = Double(samples.count) / SpeechEngine.sampleRate
                 log.info(
-                    "rendered \(index)\(pieces.count > 1 ? " piece \(number + 1)/\(pieces.count)" : ""): \(audio, format: .fixed(precision: 2))s of audio in \(took.description), buffer \(self.queuedSeconds + audio, format: .fixed(precision: 1))s"
+                    "rendered \(index)\(pieces.count > 1 ? " piece \(number + 1)/\(pieces.count)" : ""): \(audio, format: .fixed(precision: 2))s of audio in \(took.description), buffer \(self.queuedSeconds + audio, format: .fixed(precision: 1))s\(relaxed ? ", relaxed" : "")"
                 )
                 if let waited = waitingSince, state == .playing {
                     log.info("sound started \(waited.duration(to: .now).description) after asking")
                     waitingSince = nil
                 }
                 if index == currentIndex { isBuffering = false }
+                whole?.append(contentsOf: samples)
                 schedule(
                     samples, index: index, endsSentence: number == pieces.count - 1, generation: pumpGeneration)
             }
+            if let whole { remember(whole, for: index) }
             nextToSynthesize = index + 1
+        }
+        return .done
+    }
+
+    /// Keeps a rendered sentence for a while, in case the listener goes back
+    /// to it. Sentences far from the one being read are dropped first.
+    private func remember(_ samples: [Float], for index: Int) {
+        rendered[index] = samples
+        var total = rendered.values.reduce(0) { $0 + $1.count }
+        guard total > renderedLimit else { return }
+        // Behind the listener goes before ahead: what is ahead will be played.
+        let current = currentIndex
+        let farthestFirst = rendered.keys.sorted {
+            let first = $0 < current ? (current - $0) * 8 : $0 - current
+            let second = $1 < current ? (current - $1) * 8 : $1 - current
+            return first > second
+        }
+        for key in farthestFirst where total > renderedLimit && key != index {
+            total -= rendered.removeValue(forKey: key)?.count ?? 0
         }
     }
 
@@ -398,6 +739,7 @@ final class ReaderPlayer: ObservableObject {
         // Buffers dropped by a seek also call back. Ignore those.
         guard finishedGeneration == generation else { return }
         queuedSeconds = max(0, queuedSeconds - seconds)
+        countDownSleep(by: seconds)
         guard endsSentence else {
             startPump()
             return
@@ -407,8 +749,18 @@ final class ReaderPlayer: ObservableObject {
             finishBook()
             return
         }
+        // Read before the position moves: the end of a chapter is judged
+        // from the sentence that just finished.
+        let asleep = index == sleepFence
         currentIndex = index + 1
-        reportPosition()
+        if asleep {
+            fallAsleep()
+            return
+        }
+        // She has carried on well past where the sleep timer stopped.
+        if sleepReturnPoint != nil, currentIndex > sleptAt + 40 { sleepReturnPoint = nil }
+        // Reading on: the position is saved every few seconds, not every sentence.
+        reportPosition(urgent: false)
         updateNowPlaying()
         startPump()
     }
@@ -420,6 +772,9 @@ final class ReaderPlayer: ObservableObject {
         node.stop()
         audioEngine.pause()
         queuedSeconds = 0
+        sleepTimer = nil
+        sleepMinutesLeft = nil
+        timedFence = nil
         currentIndex = max(0, sentences.count - 1)
         state = .finished
         isBuffering = false
@@ -435,11 +790,12 @@ final class ReaderPlayer: ObservableObject {
         if audioEngine.isRunning { audioEngine.pause() }
         queuedSeconds = 0
         isBuffering = false
+        isPreparing = false
     }
 
-    private func reportPosition() {
+    private func reportPosition(urgent: Bool = true) {
         guard let book, sentences.indices.contains(currentIndex) else { return }
-        onPositionChanged?(book.id, currentIndex, sentences[currentIndex])
+        onPositionChanged?(book.id, currentIndex, sentences[currentIndex], urgent)
     }
 
     // MARK: - Lock screen and headphone controls
@@ -476,11 +832,9 @@ final class ReaderPlayer: ObservableObject {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
-        let percent = sentences.count > 1
-            ? Int((Double(currentIndex) / Double(sentences.count - 1) * 100).rounded())
-            : 0
-        // The lock screen shows the chapter under the book's title.
-        let detail = currentChapter.map { "\($0.title) \u{00B7} \(percent)%" } ?? "\(percent)% read"
+        // The lock screen shows the chapter and page under the book's title.
+        let page = "Page \(currentPage) of \(pagination.pageCount)"
+        let detail = currentChapter.map { "\($0.title) \u{00B7} \(page)" } ?? page
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: book.title,
             MPMediaItemPropertyArtist: detail,

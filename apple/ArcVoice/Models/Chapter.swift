@@ -109,3 +109,52 @@ struct Chapter: Codable, Hashable, Sendable {
         chapters.lastIndex { $0.start <= index }
     }
 }
+
+/// Page numbers for a book, so the reader can say "Page 41 of 320" instead
+/// of counting sentences.
+///
+/// The book's text is divided evenly, by length, into its number of pages:
+/// a PDF's own page count, or for books without pages (EPUB, Kindle) the
+/// estimate at 275 words a page. Worked out from the sentences each time a
+/// book is opened, so books already in the library get pages too.
+struct Pagination: Sendable, Equatable {
+    /// The page (from 0) each sentence starts on.
+    private var pageOfSentence: [Int] = []
+    /// The first sentence of each page.
+    private var firstSentenceOfPage: [Int] = [0]
+
+    static let empty = Pagination()
+
+    private init() {}
+
+    init(sentences: [String], pageCount: Int) {
+        guard !sentences.isEmpty else { return }
+        let pages = min(max(1, pageCount), sentences.count)
+        let total = max(1, sentences.reduce(0) { $0 + $1.utf8.count + 1 })
+        var before = 0
+        pageOfSentence.reserveCapacity(sentences.count)
+        firstSentenceOfPage = []
+        for (index, sentence) in sentences.enumerated() {
+            let page = min(pages - 1, before * pages / total)
+            pageOfSentence.append(page)
+            // A sentence longer than a page leaves pages with no sentence
+            // starting on them; they begin at the next sentence that does.
+            while firstSentenceOfPage.count <= page { firstSentenceOfPage.append(index) }
+            before += sentence.utf8.count + 1
+        }
+        while firstSentenceOfPage.count < pages { firstSentenceOfPage.append(sentences.count - 1) }
+    }
+
+    var pageCount: Int { firstSentenceOfPage.count }
+
+    /// The page, from 1, that a sentence is on.
+    func page(of sentence: Int) -> Int {
+        guard !pageOfSentence.isEmpty else { return 1 }
+        return pageOfSentence[min(max(0, sentence), pageOfSentence.count - 1)] + 1
+    }
+
+    /// The first sentence of a page, counted from 1.
+    func firstSentence(ofPage page: Int) -> Int {
+        firstSentenceOfPage[min(max(1, page), pageCount) - 1]
+    }
+}

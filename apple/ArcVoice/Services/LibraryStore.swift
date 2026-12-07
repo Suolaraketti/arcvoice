@@ -54,6 +54,10 @@ final class LibraryStore: ObservableObject {
         folder(for: id).appendingPathComponent("paragraphs.json")
     }
 
+    private func bookmarksURL(for id: UUID) -> URL {
+        folder(for: id).appendingPathComponent("bookmarks.json")
+    }
+
     private func positionURL(for id: UUID) -> URL {
         folder(for: id).appendingPathComponent("position.json")
     }
@@ -202,10 +206,31 @@ final class LibraryStore: ObservableObject {
         saveIndex()
     }
 
-    /// Called every time the reader moves to a new sentence. The position file
-    /// is tiny, so writing it each time means a crash or a dead battery never
-    /// costs more than one sentence.
-    func savePosition(bookID: UUID, sentenceIndex: Int, anchor: String) {
+    /// The newest position not yet written to disk.
+    private var unsavedPosition: (bookID: UUID, sentenceIndex: Int, anchor: String)?
+    private var lastPositionWrite = Date.distantPast
+    /// While a book is read aloud the position moves every few seconds.
+    /// Writing two files each time keeps waking the phone's storage, so
+    /// while reading on it is written this often, and at once on a pause or
+    /// a jump. A crash or a dead battery costs at most this much.
+    private let positionWriteInterval: TimeInterval = 20
+
+    /// Called every time the reader moves to a new sentence. With `now`
+    /// false the write may wait up to `positionWriteInterval`.
+    func savePosition(bookID: UUID, sentenceIndex: Int, anchor: String, now: Bool = true) {
+        if let unsavedPosition, unsavedPosition.bookID != bookID { flushPosition() }
+        unsavedPosition = (bookID, sentenceIndex, anchor)
+        if now || Date().timeIntervalSince(lastPositionWrite) >= positionWriteInterval {
+            flushPosition()
+        }
+    }
+
+    /// Writes the position that is waiting, if any. Also called when the app
+    /// leaves the screen.
+    func flushPosition() {
+        guard let (bookID, sentenceIndex, anchor) = unsavedPosition else { return }
+        unsavedPosition = nil
+        lastPositionWrite = Date()
         guard let index = books.firstIndex(where: { $0.id == bookID }) else { return }
         let book = books[index]
         let count = max(book.sentenceCount, 1)
@@ -245,7 +270,25 @@ final class LibraryStore: ObservableObject {
         return Chapter.guessed(sentences: sentences, paragraphEnds: paragraphEnds)
     }
 
+    // MARK: - Bookmarks
+
+    /// The book's bookmarks, in the order they come in the book.
+    func bookmarks(for book: Book) -> [Bookmark] {
+        guard let data = try? Data(contentsOf: bookmarksURL(for: book.id)),
+              let bookmarks = try? decoder.decode([Bookmark].self, from: data)
+        else { return [] }
+        return bookmarks.sorted { $0.sentenceIndex < $1.sentenceIndex }
+    }
+
+    func saveBookmarks(_ bookmarks: [Bookmark], for book: Book) {
+        guard let data = try? encoder.encode(bookmarks) else { return }
+        try? data.write(to: bookmarksURL(for: book.id), options: .atomic)
+    }
+
     func delete(_ book: Book) {
+        if unsavedPosition?.bookID == book.id { unsavedPosition = nil }
+        let id = book.id
+        Task.detached(priority: .utility) { PreparedAudio.remove(bookID: id) }
         try? FileManager.default.removeItem(at: folder(for: book.id))
         books.removeAll { $0.id == book.id }
         saveIndex()

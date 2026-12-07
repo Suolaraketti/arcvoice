@@ -1,78 +1,138 @@
+import Combine
 import SwiftUI
 
+/// The reading screen.
+///
+/// The player publishes a change for every sentence it reads, and more in
+/// between (buffering, audio prepared ahead, the sleep countdown). Any view
+/// that reads the player is rebuilt each time, and so is every menu inside
+/// it. A menu rebuilt while it is open folds its submenus shut (the voice
+/// list could not be opened while a book was playing) and on some systems
+/// closes altogether. So this screen is split by how fast what each part
+/// shows changes:
+///
+/// - `ReaderView` itself holds the toolbar with its menu, the sheets and
+///   the page alert. It does not observe the player, so reading on never
+///   rebuilds it.
+/// - `ReaderPassage` and `ReaderControls` follow the reading and observe
+///   the player.
+/// - Each menu is its own small view that is handed only the values it
+///   shows, and is left alone while those stay the same.
 struct ReaderView: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var player: ReaderPlayer
 
-    /// Non-nil only while the progress slider is being dragged.
-    @State private var scrubValue: Double?
-    @State private var showingChapters = false
+    /// The player, deliberately not observed here (see above). Read only
+    /// for values that do not change while the book is open, and in actions.
+    private var player: ReaderPlayer { model.player }
+
+    /// The contents sheet, on the tab it should open at.
+    @State private var contents: ContentsSheet.Tab?
+    /// The bookmark being edited.
+    @State private var editing: Bookmark?
+    @State private var askingForPage = false
+    @State private var pageText = ""
+    /// Counts bookmarks made from this screen, to tap the phone for each.
+    @State private var bookmarksMade = 0
+    @State private var showingGuide = false
 
     var body: some View {
         VStack(spacing: 0) {
-            passage
+            ReaderPassage(bookmark: bookmark)
             Divider()
-            controls
-                .padding(.horizontal)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
+            ReaderControls(
+                showChapters: { contents = .chapters },
+                askForPage: {
+                    pageText = ""
+                    askingForPage = true
+                },
+                bookmark: bookmark
+            )
+            .padding(.horizontal)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
         }
         .navigationTitle(player.book?.title ?? "")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            if !player.chapters.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showingChapters = true
-                    } label: {
-                        Label("Chapters", systemImage: "list.bullet")
-                    }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    contents = player.chapters.isEmpty ? .bookmarks : .chapters
+                } label: {
+                    Label("Chapters and bookmarks", systemImage: "list.bullet")
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                settingsMenu
+                SettingsMenu(showGuide: { showingGuide = true })
             }
         }
-        .sheet(isPresented: $showingChapters) {
-            ChapterList()
+        .sheet(item: $contents) { tab in
+            ContentsSheet(tab: tab)
+                .environmentObject(model)
                 .environmentObject(player)
         }
-    }
-
-    /// The chapter being read, "Chapter 3 of 31". Tapping it lists them all.
-    @ViewBuilder
-    private var chapterRow: some View {
-        if let index = player.currentChapterIndex {
-            Button {
-                showingChapters = true
-            } label: {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(player.chapters[index].title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Text("Chapter \(index + 1) of \(player.chapters.count)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "list.bullet")
-                        .foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Chapter: \(player.chapters[index].title). Show chapters")
+        .sheet(item: $editing) { bookmark in
+            BookmarkEditor(bookmark: bookmark)
+                .environmentObject(model)
+                .environmentObject(player)
+        }
+        // Read when she opens it (opening it rebuilds this view), so the
+        // page count is the current one.
+        .alert("Go to page", isPresented: $askingForPage) {
+            TextField("1 to \(player.pagination.pageCount)", text: $pageText)
+                #if os(iOS)
+                .keyboardType(.numberPad)
+                #endif
+            Button("Go") { goToTypedPage() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This book has \(player.pagination.pageCount) pages.")
+        }
+        .sheet(isPresented: $showingGuide) {
+            GuideView()
+        }
+        .sensoryFeedback(.success, trigger: bookmarksMade)
+        .onAppear {
+            // The first book opened in this version starts with the tour.
+            if !UserDefaults.standard.bool(forKey: GuideView.seenKey) { showingGuide = true }
         }
     }
 
-    // MARK: - Text
+    /// Bookmarks a sentence. One that is already part of a bookmark opens
+    /// that bookmark instead, to change the quote, write a note or remove it.
+    private func bookmark(_ index: Int) {
+        if let existing = model.bookmark(containing: index) {
+            editing = existing
+        } else if model.addBookmark(at: index) != nil {
+            bookmarksMade += 1
+        }
+    }
 
-    /// A few sentences either side of the one being read. Tapping any of them
-    /// jumps there.
+    private func goToTypedPage() {
+        guard let page = Int(pageText.trimmingCharacters(in: .whitespaces)) else { return }
+        player.seek(toPage: page)
+    }
+
+    /// "45 min", "1 hr 20 min", "3 hr".
+    fileprivate static func duration(minutes: Int) -> String {
+        let hours = minutes / 60
+        let rest = minutes % 60
+        if hours == 0 { return "\(rest) min" }
+        return rest == 0 ? "\(hours) hr" : "\(hours) hr \(rest) min"
+    }
+}
+
+// MARK: - Text
+
+/// A few sentences either side of the one being read. Tapping any of them
+/// jumps there.
+private struct ReaderPassage: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var player: ReaderPlayer
+
+    let bookmark: (Int) -> Void
+
     private var visibleRange: Range<Int> {
         let count = player.sentences.count
         guard count > 0 else { return 0..<0 }
@@ -81,18 +141,25 @@ struct ReaderView: View {
         return lower..<upper
     }
 
-    private var passage: some View {
-        ScrollViewReader { proxy in
+    var body: some View {
+        // Every sentence that is part of a bookmarked quote.
+        let bookmarked = Set(model.bookmarks.flatMap { Array($0.sentences) })
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(Array(visibleRange), id: \.self) { index in
-                        Text(player.sentences[index])
-                            .font(index == player.currentIndex ? .title3.weight(.medium) : .body)
-                            .foregroundStyle(index == player.currentIndex ? .primary : .secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture { player.seek(to: index) }
-                            .id(index)
+                        let isBookmarked = bookmarked.contains(index)
+                        SentenceRow(
+                            index: index,
+                            text: player.sentences[index],
+                            isCurrent: index == player.currentIndex,
+                            bookmarked: isBookmarked,
+                            startsQuote: isBookmarked && model.bookmark(containing: index)?.sentenceIndex == index,
+                            player: player,
+                            bookmark: bookmark
+                        )
+                        .equatable()
+                        .id(index)
                     }
                 }
                 .padding()
@@ -104,49 +171,191 @@ struct ReaderView: View {
             }
         }
     }
+}
 
-    // MARK: - Controls
+/// One sentence. Tapping it reads from there; pressing and holding offers
+/// to bookmark or copy it.
+///
+/// Only rebuilt when what it shows changes (it becomes or stops being the
+/// one read, or is bookmarked), not for every sentence read elsewhere, so
+/// its menu is not rebuilt under her finger.
+private struct SentenceRow: View, Equatable {
+    let index: Int
+    let text: String
+    let isCurrent: Bool
+    let bookmarked: Bool
+    let startsQuote: Bool
+    let player: ReaderPlayer
+    let bookmark: (Int) -> Void
 
-    private var controls: some View {
+    static func == (a: SentenceRow, b: SentenceRow) -> Bool {
+        a.index == b.index && a.text == b.text && a.isCurrent == b.isCurrent
+            && a.bookmarked == b.bookmarked && a.startsQuote == b.startsQuote
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(text)
+                .font(isCurrent ? .title3.weight(.medium) : .body)
+                .foregroundStyle(isCurrent ? .primary : .secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if bookmarked {
+                // The quote's first sentence carries the bookmark. The rest
+                // of a longer quote gets a quiet rule in the same place.
+                Image(systemName: "bookmark.fill")
+                    .font(.caption)
+                    .foregroundStyle(.tint)
+                    .opacity(startsQuote ? 1 : 0)
+                    .overlay {
+                        if !startsQuote {
+                            Capsule().fill(.tint.opacity(0.45)).frame(width: 2)
+                        }
+                    }
+                    .accessibilityLabel("Bookmarked")
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { player.seek(to: index) }
+        .contextMenu {
+            Button {
+                bookmark(index)
+            } label: {
+                Label(bookmarked ? "Edit bookmark" : "Bookmark", systemImage: "bookmark")
+            }
+            Button {
+                Clipboard.copy(text)
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            Button {
+                player.seek(to: index)
+            } label: {
+                Label("Read from here", systemImage: "play")
+            }
+        }
+    }
+}
+
+// MARK: - Controls
+
+/// Everything under the text: where she is, the transport, and the row of
+/// speed, sleep timer and bookmark. Follows the reading.
+private struct ReaderControls: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var player: ReaderPlayer
+
+    let showChapters: () -> Void
+    let askForPage: () -> Void
+    let bookmark: (Int) -> Void
+
+    /// Non-nil only while the progress slider is being dragged.
+    @State private var scrubValue: Double?
+
+    var body: some View {
         VStack(spacing: 10) {
+            sleepReturn
             chapterRow
             progress
             statusLine
-            HStack(spacing: 36) {
-                Button {
-                    player.skip(by: -1)
-                } label: {
-                    Image(systemName: "backward.end.fill")
-                        .font(.title2)
-                        .frame(width: 52, height: 52)
-                }
-                .accessibilityLabel("Previous sentence")
+            transport
+            accessories
+        }
+    }
 
-                Button {
-                    Task { await model.togglePlayback() }
-                } label: {
-                    Image(systemName: player.state == .playing ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 68))
-                }
-                .accessibilityLabel(player.state == .playing ? "Pause" : "Play")
-                // Space bar on a Mac or an iPad keyboard.
-                .keyboardShortcut(.space, modifiers: [])
+    /// The sentence the controls describe: where the slider is being
+    /// dragged to, or else the one being read.
+    private var shownIndex: Int {
+        let last = max(0, player.sentences.count - 1)
+        return min(last, max(0, scrubValue.map { Int($0.rounded()) } ?? player.currentIndex))
+    }
 
-                Button {
-                    player.skip(by: 1)
-                } label: {
-                    Image(systemName: "forward.end.fill")
-                        .font(.title2)
-                        .frame(width: 52, height: 52)
+    /// After the sleep timer has stopped the book: a way back to where she
+    /// was when she set it, which is the last thing she is sure she heard.
+    @ViewBuilder
+    private var sleepReturn: some View {
+        if let point = player.sleepReturnPoint {
+            HStack(spacing: 10) {
+                Image(systemName: "moon.zzz.fill")
+                    .foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Sleep timer ended")
+                        .font(.footnote.weight(.semibold))
+                    Text("You set it on page \(player.pagination.page(of: point)).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .accessibilityLabel("Next sentence")
+                Spacer(minLength: 4)
+                Button("Go back") {
+                    withAnimation { player.returnToSleepPoint() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Button {
+                    withAnimation { player.dismissSleepReturnPoint() }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Dismiss")
             }
+            .padding(.leading, 12)
+            .padding(.trailing, 6)
+            .padding(.vertical, 8)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+            .transition(.opacity)
+        }
+    }
+
+    /// The chapter being read and how much of it is left. Tapping it lists
+    /// them all. While the slider is dragged it follows the slider, so she
+    /// can see which chapter she would land in.
+    @ViewBuilder
+    private var chapterRow: some View {
+        if let index = Chapter.index(containing: shownIndex, in: player.chapters) {
+            Button {
+                showChapters()
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(player.chapters[index].title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(pagesLeft(inChapter: index))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.up")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Chapter: \(player.chapters[index].title). \(pagesLeft(inChapter: index)). Show chapters")
+        }
+    }
+
+    /// "12 pages left in this chapter".
+    private func pagesLeft(inChapter index: Int) -> String {
+        let end = index + 1 < player.chapters.count ? player.chapters[index + 1].start : player.sentences.count
+        let left = player.pagination.page(of: max(0, end - 1)) - player.pagination.page(of: shownIndex)
+        switch left {
+        case ...0: return "Last page of this chapter"
+        case 1: return "1 page left in this chapter"
+        default: return "\(left) pages left in this chapter"
         }
     }
 
     private var progress: some View {
         let last = Double(max(player.sentences.count - 1, 1))
-        let shown = scrubValue ?? Double(player.currentIndex)
+        let pages = player.pagination.pageCount
         return VStack(spacing: 2) {
             Slider(
                 value: Binding(
@@ -162,10 +371,25 @@ struct ReaderView: View {
                 }
             )
             .accessibilityLabel("Position in book")
+            .accessibilityValue("Page \(player.pagination.page(of: shownIndex)) of \(pages)")
             HStack {
-                Text("\(Int((shown / last * 100).rounded()))%")
+                Text("\(Int((Double(shownIndex) / last * 100).rounded()))%")
                 Spacer()
-                Text("Sentence \(Int(shown.rounded()) + 1) of \(player.sentences.count)")
+                // Only the label follows the reading. The alert it opens
+                // belongs to the screen, which reading on does not rebuild.
+                Button {
+                    askForPage()
+                } label: {
+                    Text("Page \(player.pagination.page(of: shownIndex)) of \(pages)")
+                        // A caption is a small target; give the finger more room
+                        // without moving anything.
+                        .padding(.vertical, 10)
+                        .padding(.leading, 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -10)
+                .accessibilityHint("Go to a page")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -191,6 +415,8 @@ struct ReaderView: View {
                         Text("Preparing the next sentence")
                     } else if player.state == .finished {
                         Text("End of book")
+                    } else if player.isPreparing {
+                        Label(preparingText, systemImage: "bolt.fill")
                     } else {
                         // Keeps the layout from jumping when a status appears.
                         Text(" ")
@@ -204,17 +430,195 @@ struct ReaderView: View {
         .multilineTextAlignment(.center)
     }
 
-    // MARK: - Voice and speed
+    /// "Getting ahead while charging · 1 hr 20 min ready".
+    private var preparingText: String {
+        let ready = player.preparedMinutes
+        return ready > 0
+            ? "Getting ahead while charging \u{00B7} \(ReaderView.duration(minutes: ready)) ready"
+            : "Getting ahead while charging"
+    }
 
-    private var settingsMenu: some View {
+    private var transport: some View {
+        HStack(spacing: 10) {
+            if !player.chapters.isEmpty {
+                transportButton("backward.end.fill", "Previous chapter") { player.skipChapter(by: -1) }
+            }
+            transportButton("gobackward", "Back one sentence") { player.skip(by: -1) }
+
+            Button {
+                Task { await model.togglePlayback() }
+            } label: {
+                Image(systemName: player.state == .playing ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 68))
+            }
+            .accessibilityLabel(player.state == .playing ? "Pause" : "Play")
+            // Space bar on a Mac or an iPad keyboard.
+            .keyboardShortcut(.space, modifiers: [])
+            .padding(.horizontal, 6)
+
+            transportButton("goforward", "Forward one sentence") { player.skip(by: 1) }
+            if !player.chapters.isEmpty {
+                transportButton("forward.end.fill", "Next chapter") { player.skipChapter(by: 1) }
+            }
+        }
+    }
+
+    private func transportButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.title2)
+                .frame(width: 52, height: 52)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+    }
+
+    // MARK: Speed, sleep timer, bookmark
+
+    /// The row under the transport: how fast, when to stop, and keep this line.
+    /// The two menus are handed only what they show, so a new sentence
+    /// leaves them alone.
+    private var accessories: some View {
+        HStack(spacing: 0) {
+            SpeedMenu(rate: model.rate, model: model)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            SleepMenu(
+                timer: player.sleepTimer,
+                minutesLeft: player.sleepMinutesLeft,
+                hasChapters: !player.chapters.isEmpty,
+                player: player
+            )
+            .equatable()
+            .frame(maxWidth: .infinity)
+            bookmarkButton
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .font(.subheadline.weight(.medium))
+    }
+
+    private var bookmarkButton: some View {
+        let bookmarked = model.bookmark(containing: player.currentIndex) != nil
+        return Button {
+            bookmark(player.currentIndex)
+        } label: {
+            Image(systemName: bookmarked ? "bookmark.fill" : "bookmark")
+                .font(.title3)
+                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(bookmarked ? "Edit bookmark" : "Bookmark this line")
+    }
+}
+
+// MARK: - Menus
+
+/// How fast she listens. Rebuilt only when the speed changes.
+private struct SpeedMenu: View, Equatable {
+    let rate: Double
+    /// Where a new speed goes. Not compared: it is always the same model.
+    let model: AppModel
+
+    static func == (a: SpeedMenu, b: SpeedMenu) -> Bool { a.rate == b.rate }
+
+    var body: some View {
         Menu {
-            Picker("Speed", selection: $model.rate) {
+            Picker("Speed", selection: Binding(get: { rate }, set: { model.rate = $0 })) {
                 ForEach(AppModel.rateChoices, id: \.self) { choice in
-                    Text(Self.speedLabel(choice)).tag(choice)
+                    Text(Self.label(choice)).tag(choice)
                 }
             }
-            .pickerStyle(.menu)
+        } label: {
+            Text(Self.label(rate))
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Speed, \(Self.label(rate))")
+    }
 
+    private static func label(_ value: Double) -> String {
+        let text = value == value.rounded() ? String(format: "%.0f", value) : String(format: "%g", value)
+        return "\(text)\u{00D7}"
+    }
+}
+
+/// When to stop reading. Rebuilt only when the timer is set or cleared, or
+/// its minutes left tick down, which is once a minute at most.
+private struct SleepMenu: View, Equatable {
+    let timer: ReaderPlayer.SleepTimer?
+    let minutesLeft: Int?
+    let hasChapters: Bool
+    /// Where a choice goes. Not compared: it is always the same player.
+    let player: ReaderPlayer
+
+    static func == (a: SleepMenu, b: SleepMenu) -> Bool {
+        a.timer == b.timer && a.minutesLeft == b.minutesLeft && a.hasChapters == b.hasChapters
+    }
+
+    var body: some View {
+        Menu {
+            // A menu lists its items from the bottom up on an iPhone when it
+            // opens upward, so "Off" is written last to sit nearest the thumb.
+            Section("Stop reading") {
+                ForEach([15, 30, 45, 60], id: \.self) { minutes in
+                    choice("After \(minutes) minutes", .minutes(minutes))
+                }
+                if hasChapters {
+                    choice("When the chapter ends", .endOfChapter)
+                }
+            }
+            if timer != nil {
+                Button(role: .destructive) {
+                    player.setSleepTimer(nil)
+                } label: {
+                    Label("Turn off sleep timer", systemImage: "xmark")
+                }
+            }
+        } label: {
+            Label(label, systemImage: timer == nil ? "moon" : "moon.fill")
+                .monospacedDigit()
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(timer == nil ? "Sleep timer" : "Sleep timer, \(label)")
+    }
+
+    private func choice(_ title: String, _ value: ReaderPlayer.SleepTimer) -> some View {
+        Button {
+            player.setSleepTimer(value)
+        } label: {
+            if timer == value {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+    }
+
+    private var label: String {
+        switch timer {
+        case .minutes: return "\(minutesLeft ?? 0) min"
+        case .endOfChapter: return "Chapter end"
+        case nil: return "Sleep"
+        }
+    }
+}
+
+/// The voice, getting ahead while charging, and the guide, in the toolbar.
+///
+/// It lives in `ReaderView`'s toolbar, which reading on does not rebuild.
+/// Of the player it needs only how much audio is ready, and takes just that
+/// value, so a new sentence does not fold the voice list shut while she is
+/// choosing.
+private struct SettingsMenu: View {
+    @EnvironmentObject private var model: AppModel
+    let showGuide: () -> Void
+
+    /// Minutes of audio prepared ahead, followed on its own.
+    @State private var preparedMinutes = 0
+
+    var body: some View {
+        Menu {
             if !model.voices.isEmpty {
                 Picker("Voice", selection: $model.selectedVoice) {
                     Section("Voices") {
@@ -245,13 +649,26 @@ struct ReaderView: View {
                     }
                 }
             }
-        } label: {
-            Label("Voice and speed", systemImage: "slider.horizontal.3")
-        }
-    }
 
-    private static func speedLabel(_ value: Double) -> String {
-        let text = value == value.rounded() ? String(format: "%.0f", value) : String(format: "%g", value)
-        return "\(text)x"
+            // Rendering the voice is what uses the battery. Done on the
+            // charger, listening later costs about what a podcast does.
+            Section("Battery") {
+                Toggle(isOn: $model.preparesAhead) {
+                    Label("Get ahead while charging", systemImage: "bolt")
+                }
+                if model.preparesAhead, preparedMinutes > 0 {
+                    Text("\(ReaderView.duration(minutes: preparedMinutes)) ready for listening on battery")
+                }
+            }
+
+            Button {
+                showGuide()
+            } label: {
+                Label("How ArcVoice works", systemImage: "questionmark.circle")
+            }
+        } label: {
+            Label("Voice and battery", systemImage: "slider.horizontal.3")
+        }
+        .onReceive(model.player.$preparedMinutes.removeDuplicates()) { preparedMinutes = $0 }
     }
 }

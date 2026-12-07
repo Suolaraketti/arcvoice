@@ -23,6 +23,10 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes:
           - audio
+          - processing
+        # Time on the charger to render audio ahead (BackgroundPreparation.swift).
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.kaczmarowski.arcvoice.prepare
         LSSupportsOpeningDocumentsInPlace: false
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations:

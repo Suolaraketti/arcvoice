@@ -1,12 +1,20 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The books, and the way into the reader.
+///
+/// It does not observe the player, which changes for every sentence read:
+/// the list would be rebuilt each time, closing a swipe or a long press
+/// under her finger (see the note at the top of `ReaderView`). Of the
+/// player it follows only which book is open.
 struct LibraryView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var player: ReaderPlayer
 
     @State private var showingImporter = false
+    /// The book in the player, marked in the list.
+    @State private var currentBookID: UUID?
 
     var body: some View {
         NavigationStack {
@@ -23,6 +31,10 @@ struct LibraryView: View {
                 }
                 .navigationDestination(item: $model.openBook) { _ in
                     ReaderView()
+                        // The reader keeps the whole screen, as before there were tabs.
+                        #if os(iOS)
+                        .toolbar(.hidden, for: .tabBar)
+                        #endif
                 }
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 8) {
@@ -64,6 +76,7 @@ struct LibraryView: View {
                 ImportingOverlay()
             }
         }
+        .onReceive(model.player.$book.map { $0?.id }.removeDuplicates()) { currentBookID = $0 }
         .alert(
             "Couldn't add that book",
             isPresented: Binding(
@@ -94,7 +107,7 @@ struct LibraryView: View {
                     Button {
                         model.open(book)
                     } label: {
-                        BookRow(book: book, isCurrent: player.book?.id == book.id)
+                        BookRow(book: book, isCurrent: currentBookID == book.id)
                     }
                     .buttonStyle(.plain)
                     .swipeActions {
@@ -185,44 +198,72 @@ private struct VoiceStatusBanner: View {
     }
 }
 
-/// A small player strip so the book can be paused or reopened from the library.
-private struct NowReadingBar: View {
+/// A small player strip so the book can be paused or reopened from the
+/// library, and from the ARC tabs.
+///
+/// Of the player it follows only the book and whether it is playing, so
+/// reading on does not rebuild it or the screen it sits on. With no book
+/// open it takes no room.
+struct NowReadingBar: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var player: ReaderPlayer
+    @Environment(\.showLibrary) private var showLibrary
+    /// Keeps its own distance from the screen's edges, for a screen where
+    /// it is the only thing at the bottom.
+    var inset = false
+
+    @State private var book: Book?
+    @State private var playing = false
 
     var body: some View {
-        if let book = player.book {
-            HStack(spacing: 12) {
-                Button {
-                    model.open(book)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(book.title)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        Text(player.state == .playing ? "Reading now" : "Paused")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+        ZStack {
+            // Something to hang the following on while there is no bar.
+            Color.clear.frame(width: 0, height: 0)
+            if let book {
+                if inset {
+                    bar(book)
+                        .padding(.horizontal)
+                        .padding(.bottom, 8)
+                } else {
+                    bar(book)
                 }
-                .buttonStyle(.plain)
-
-                Button {
-                    Task { await model.togglePlayback() }
-                } label: {
-                    Image(systemName: player.state == .playing ? "pause.fill" : "play.fill")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel(player.state == .playing ? "Pause" : "Play")
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 6)
-            .padding(.vertical, 6)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         }
+        .onReceive(model.player.$book) { book = $0 }
+        .onReceive(model.player.$state.map { $0 == .playing }.removeDuplicates()) { playing = $0 }
+    }
+
+    private func bar(_ book: Book) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                model.open(book)
+                showLibrary()
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(book.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text(playing ? "Reading now" : "Paused")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                Task { await model.togglePlayback() }
+            } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(playing ? "Pause" : "Play")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 }
 

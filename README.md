@@ -30,8 +30,38 @@ reaches every device at once.
   of pages. What a file is comes from its contents, not its name. Files that
   can't be read (an Adobe .acsm ticket, a DRM-locked Kindle book) say what to
   do instead. Windows reads EPUB and PDF.
-- Chapters: the reader shows the chapter being read, and a chapter list
-  jumps to any chapter (iPhone and Mac). See "How chapters are found".
+- Chapters: the reader shows the chapter being read and the pages left in
+  it, buttons skip to the next or previous chapter, and a searchable chapter
+  list with page numbers jumps to any chapter (iPhone and Mac). See "How
+  chapters are found".
+- Pages, not sentences: "Page 41 of 320", and tapping it goes to any page.
+  A PDF's own page count is used; other books are counted at 275 words a
+  page.
+- Easy on the battery. Rendering the voice is nearly all the energy the app
+  uses, so while the device charges it renders up to three hours ahead and
+  keeps the audio on disk (about 22 MB an hour, in Caches); on battery those
+  sentences are only played back. On an iPhone it also asks iOS for time on
+  the charger overnight. See `Services/PreparedAudio.swift` and
+  `Services/BackgroundPreparation.swift`. Beyond that: rendering runs at a
+  background priority once enough is buffered, only ten seconds are rendered
+  while paused, a sentence gone back to is not rendered twice, and the
+  position is written every 20 seconds while reading on (at once on a pause
+  or a jump).
+- Sleep timer: 15 to 60 minutes of listening, or the end of the chapter. It
+  stops at the end of a sentence, and afterwards offers the way back to
+  where it was set.
+- Bookmarks: keep the line being read, stretch the quote over the lines
+  around it, add a note, and share every quote and note at once.
+- A short guide to every button, shown the first time a book is opened and
+  kept in the menu.
+- ARC tracker (iPhone and Mac, tabs "ARCs" and "Teams"): each advance copy
+  with its status, release and review dates, tropes, hashtags, a promo
+  checklist, links, pictures and a review draft; street teams and influencer
+  programs with planned posts. A list kept in Notes can be pasted in ("Add
+  from your notes"; importing it again adds nothing twice), and a book page's
+  link fills in title, author, cover and release date ("Add from a link").
+  Kept in its own file under Application Support/ARCs, apart from the
+  library. See `Views/Tracker/` and `Services/TrackerStore.swift`.
 - A chapter's decorative first letter, which PDFs often draw as a picture or
   file out of order, is put back ("I throw", not "throw").
 - Strips running headers, page numbers, watermark lines and table of contents
