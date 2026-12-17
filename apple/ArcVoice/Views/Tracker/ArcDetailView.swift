@@ -28,7 +28,7 @@ private struct ArcEditor: View {
     @FocusState private var editingTitle: Bool
 
     var body: some View {
-        Form {
+        ThemedForm {
             header
             ReadingSection(entry: $entry, copied: $copied)
             TeamsAndPostsSection(entry: entry)
@@ -103,7 +103,7 @@ private struct ArcEditor: View {
                 CoverThumb(entry: entry, width: 64)
                 VStack(alignment: .leading, spacing: 6) {
                     TextField("Title", text: $entry.title, axis: .vertical)
-                        .font(.title3.weight(.semibold))
+                        .font(Theme.title(.title3))
                         .focused($editingTitle)
                     TextField("Author", text: $entry.author)
                         .foregroundStyle(.secondary)
@@ -288,7 +288,7 @@ private struct PromoRow: View {
             } label: {
                 Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundStyle(task.done ? Color.green : Color.secondary)
+                    .foregroundStyle(task.done ? Theme.done : Color.secondary)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(task.done ? "Done" : "Not done")
@@ -463,7 +463,7 @@ private struct PlannedPostLine: View {
             }
         } icon: {
             Image(systemName: post.done ? "checkmark.circle.fill" : "calendar")
-                .foregroundStyle(post.done ? Color.green : Color.accentColor)
+                .foregroundStyle(post.done ? Theme.done : Color.accentColor)
         }
     }
 

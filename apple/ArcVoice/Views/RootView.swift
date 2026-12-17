@@ -32,6 +32,7 @@ struct RootView: View {
         // For the same book opened again, when openBook does not change.
         .environment(\.showLibrary, ShowLibraryAction { nav.page = .library })
         .environmentObject(nav)
+        .tint(Theme.berry)
     }
 
     private static var startPage: Page {

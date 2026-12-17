@@ -5,10 +5,12 @@ import SwiftUI
 extension ArcStage {
     var color: Color {
         switch self {
-        case .upcoming: return .blue
-        case .reading: return .orange
-        case .finished: return .purple
-        case .posted: return .green
+        // Muted, so four statuses in a list sit together and with the berry
+        // accent, and each still reads on paper in light and dark.
+        case .upcoming: return Color(light: 0x4D607F, dark: 0xA3B7DA)
+        case .reading: return Color(light: 0xA1622A, dark: 0xE5B57E)
+        case .finished: return Color(light: 0x6A4380, dark: 0xCBA9DF)
+        case .posted: return Theme.done
         }
     }
 }
@@ -62,33 +64,14 @@ struct CoverThumb: View {
     var width: CGFloat = 46
 
     var body: some View {
-        ZStack {
-            if let cover = entry.cover {
+        if let cover = entry.cover {
+            BookCover(title: entry.title, width: width) {
                 StoredPicture(url: tracker.thumbnailURL(cover.id))
-            } else {
-                LinearGradient(colors: [tint.opacity(0.55), tint.opacity(0.25)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                Text(initial)
-                    .font(.system(size: width * 0.42, weight: .semibold, design: .serif))
-                    .foregroundStyle(.white.opacity(0.9))
             }
+        } else {
+            // The same cloth cover the library gives the book.
+            BookCover(title: entry.title, width: width)
         }
-        .frame(width: width, height: width * 1.5)
-        .clipShape(RoundedRectangle(cornerRadius: max(4, width / 10)))
-        .accessibilityHidden(true)
-    }
-
-    private var initial: String {
-        let words = entry.title.drop { !$0.isLetter && !$0.isNumber }
-        return words.first.map { String($0).uppercased() } ?? "?"
-    }
-
-    /// A color that stays the same for a title, so placeholders are easy to
-    /// tell apart.
-    private var tint: Color {
-        let palette: [Color] = [.purple, .indigo, .teal, .pink, .orange, .blue, .mint, .brown]
-        let sum = entry.title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
-        return palette[abs(sum) % palette.count]
     }
 }
 
@@ -143,11 +126,11 @@ enum DueText {
     }
 
     static func urgency(for due: ArcEntry.Due, now: Date = Date()) -> Color {
-        guard !due.approximate else { return .secondary }
+        guard !due.approximate else { return Theme.inkSoft }
         let days = days(until: due.date, from: now)
-        if days < 0 { return .red }
-        if days <= 7 { return .orange }
-        return .secondary
+        if days < 0 { return Theme.overdue }
+        if days <= 7 { return Theme.soon }
+        return Theme.inkSoft
     }
 
     private static func count(_ days: Int) -> String {
@@ -336,3 +319,16 @@ private struct PlainTextView: UIViewRepresentable {
     }
 }
 #endif
+
+/// A form on paper, its rows on the card color, in light and dark.
+struct ThemedForm<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Form {
+            Group { content }
+                .listRowBackground(Theme.card)
+        }
+        .onPaper()
+    }
+}

@@ -95,79 +95,132 @@ struct LibraryView: View {
     @ViewBuilder
     private var content: some View {
         if library.books.isEmpty {
-            ContentUnavailableView {
-                Label("No books yet", systemImage: "books.vertical")
-            } description: {
-                Text("Add a PDF or EPUB from Files or iCloud Drive, or share one to ArcVoice from another app.")
-            } actions: {
-                Button("Add a book") { showingImporter = true }
-                    .buttonStyle(.borderedProminent)
-            }
+            EmptyShelf { showingImporter = true }
+                .onPaper()
         } else {
+            let books = library.sortedBooks
             List {
-                ForEach(library.sortedBooks) { book in
-                    let arc = tracker.data.entry(forBook: book)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Button {
-                            model.open(book)
-                        } label: {
-                            BookRow(book: book, isCurrent: currentBookID == book.id)
+                // The book she was last in, ready to carry on with.
+                if let first = books.first {
+                    row(first, featured: true)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 10, trailing: 16))
+                }
+                if books.count > 1 {
+                    Section {
+                        ForEach(books.dropFirst()) { book in
+                            row(book, featured: false)
+                                .listRowSeparatorTint(Theme.line)
                         }
-                        .buttonStyle(.plain)
-                        if let arc {
-                            // Its own button under the book: the ARC's
-                            // status and what it owes next, leading to its
-                            // page.
-                            Button {
-                                showArc(arc, for: book)
-                            } label: {
-                                ArcLine(arc: arc)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("ARC page, \(arc.stage.label)")
-                            .padding(.bottom, 6)
-                        }
-                    }
-                    .swipeActions(edge: .leading) {
-                        Button {
-                            if let arc { showArc(arc, for: book) } else { trackAsArc(book) }
-                        } label: {
-                            Label(arc == nil ? "Track as ARC" : "ARC page", systemImage: "checklist")
-                        }
-                        .tint(.blue)
-                    }
-                    .swipeActions {
-                        Button(role: .destructive) {
-                            model.delete(book)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                    }
-                    // Right click on a Mac, long press on an iPhone.
-                    .contextMenu {
-                        if let arc {
-                            Button {
-                                showArc(arc, for: book)
-                            } label: {
-                                Label("ARC page", systemImage: "checklist")
-                            }
-                        } else {
-                            Button {
-                                trackAsArc(book)
-                            } label: {
-                                Label("Track as an ARC", systemImage: "checklist")
-                            }
-                        }
-                        Button(role: .destructive) {
-                            model.delete(book)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
+                    } header: {
+                        Text("Your shelf")
+                            .font(Theme.title(.title3))
+                            .foregroundStyle(Theme.ink)
+                            .textCase(nil)
+                            .padding(.top, 6)
                     }
                 }
             }
             .listStyle(.plain)
+            .onPaper()
         }
+    }
+
+    /// A book with everything that can be done to it: open it, go to its
+    /// ARC page, swipe or long press for the rest.
+    private func row(_ book: Book, featured: Bool) -> some View {
+        let arc = tracker.data.entry(forBook: book)
+        return VStack(alignment: .leading, spacing: featured ? 12 : 4) {
+            Button {
+                model.open(book)
+            } label: {
+                if featured {
+                    FeaturedBook(book: book, arc: arc, isCurrent: currentBookID == book.id)
+                } else {
+                    BookRow(book: book, arc: arc, isCurrent: currentBookID == book.id)
+                }
+            }
+            .buttonStyle(.plain)
+            if featured {
+                HStack(spacing: 12) {
+                    Button {
+                        listen(to: book)
+                    } label: {
+                        Label(book.progress > 0 ? "Resume" : "Listen", systemImage: "play.fill")
+                            .imageScale(.small)
+                    }
+                    .buttonStyle(BerryPillStyle())
+                    if let arc {
+                        arcButton(arc, for: book)
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else if let arc {
+                // Its own button under the book: the ARC's status and what
+                // it owes next, leading to its page.
+                arcButton(arc, for: book)
+                    .padding(.leading, 58)
+                    .padding(.bottom, 4)
+            }
+        }
+        .padding(featured ? 16 : 0)
+        .background {
+            if featured { Color.clear.card() }
+        }
+        .listRowBackground(Color.clear)
+        .swipeActions(edge: .leading) {
+            Button {
+                if let arc { showArc(arc, for: book) } else { trackAsArc(book) }
+            } label: {
+                Label(arc == nil ? "Track as ARC" : "ARC page", systemImage: "checklist")
+            }
+            .tint(Theme.berry)
+        }
+        .swipeActions {
+            Button(role: .destructive) {
+                model.delete(book)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+        // Right click on a Mac, long press on an iPhone.
+        .contextMenu {
+            if let arc {
+                Button {
+                    showArc(arc, for: book)
+                } label: {
+                    Label("ARC page", systemImage: "checklist")
+                }
+            } else {
+                Button {
+                    trackAsArc(book)
+                } label: {
+                    Label("Track as an ARC", systemImage: "checklist")
+                }
+            }
+            Button(role: .destructive) {
+                model.delete(book)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    private func arcButton(_ arc: ArcEntry, for book: Book) -> some View {
+        Button {
+            showArc(arc, for: book)
+        } label: {
+            ArcLine(arc: arc)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("ARC page, \(arc.stage.label)")
+    }
+
+    /// Opens the book and starts reading it aloud from where she left off.
+    private func listen(to book: Book) {
+        model.open(book)
+        guard model.player.book?.id == book.id, model.player.state != .playing else { return }
+        Task { await model.resume() }
     }
 }
 
@@ -219,7 +272,9 @@ private struct ArcLine: View {
             } else {
                 Text("ARC page")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.inkSoft)
+                    .lineLimit(1)
+                    .fixedSize()
             }
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.semibold))
@@ -230,30 +285,134 @@ private struct ArcLine: View {
     }
 }
 
-private struct BookRow: View {
+/// "43% read · 8 pages", or "8 pages" for a book not started.
+private func readingSummary(_ book: Book) -> String {
+    let pages = book.pageCount == 1 ? "1 page" : "\(book.pageCount) pages"
+    let percent = Int((book.progress * 100).rounded())
+    if book.progress >= 0.995 { return "Finished \u{00B7} \(pages)" }
+    return percent > 0 ? "\(percent)% read \u{00B7} \(pages)" : pages
+}
+
+/// A library book's cover: the ARC's cover picture when it has one,
+/// otherwise a cloth cover made for the title.
+private struct LibraryCover: View {
+    @EnvironmentObject private var tracker: TrackerStore
     let book: Book
+    let arc: ArcEntry?
+    let width: CGFloat
+
+    var body: some View {
+        if let cover = arc?.cover {
+            BookCover(title: book.title, width: width) {
+                StoredPicture(url: tracker.thumbnailURL(cover.id))
+            }
+        } else {
+            BookCover(title: book.title, width: width)
+        }
+    }
+}
+
+/// The book at the top of the library: the one to carry on with.
+private struct FeaturedBook: View {
+    let book: Book
+    let arc: ArcEntry?
     let isCurrent: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(book.title)
-                    .font(.headline)
-                    .lineLimit(2)
-                Spacer()
-                if isCurrent {
-                    Image(systemName: "speaker.wave.2.fill")
-                        .foregroundStyle(.tint)
-                        .accessibilityLabel("Current book")
+        HStack(alignment: .top, spacing: 16) {
+            LibraryCover(book: book, arc: arc, width: 92)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(book.progress > 0 ? "Continue reading" : "Up next")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.berry)
+                    if isCurrent {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.berry)
+                            .accessibilityLabel("Current book")
+                    }
                 }
+                Text(book.title)
+                    .font(Theme.title(.title2))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                ReadingProgressBar(value: book.progress)
+                Text(readingSummary(book))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.inkSoft)
+                    .monospacedDigit()
             }
-            ProgressView(value: book.progress)
-            Text("\(Int((book.progress * 100).rounded()))% read, \(book.pageCount) pages")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 138, alignment: .topLeading)
         }
-        .padding(.vertical, 6)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct BookRow: View {
+    let book: Book
+    let arc: ArcEntry?
+    let isCurrent: Bool
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            LibraryCover(book: book, arc: arc, width: 44)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(book.title)
+                        .font(Theme.title(.headline))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    if isCurrent {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.berry)
+                            .accessibilityLabel("Current book")
+                    }
+                }
+                ReadingProgressBar(value: book.progress, height: 4)
+                Text(readingSummary(book))
+                    .font(.caption)
+                    .foregroundStyle(Theme.inkSoft)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The library before the first book.
+private struct EmptyShelf: View {
+    let add: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack(alignment: .bottom, spacing: -14) {
+                BookCover(title: "Persuasion", width: 62).rotationEffect(.degrees(-7))
+                BookCover(title: "Emma", width: 74).zIndex(1)
+                BookCover(title: "Jane Eyre", width: 62).rotationEffect(.degrees(7))
+            }
+            .padding(.bottom, 6)
+            Text("Your shelf is waiting")
+                .font(Theme.title(.title2))
+                .foregroundStyle(Theme.ink)
+            Text("Add a PDF or EPUB from Files or iCloud Drive, or share one to ArcVoice from another app.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.inkSoft)
+                .multilineTextAlignment(.center)
+            Button(action: add) {
+                Label("Add a book", systemImage: "plus")
+            }
+            .buttonStyle(BerryPillStyle())
+        }
+        .padding(32)
+        .frame(maxWidth: 420)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -272,8 +431,9 @@ private struct VoiceStatusBanner: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            .padding(12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .padding(14)
+            .tint(Theme.berry)
+            .card(radius: Theme.controlRadius + 4)
         case .failed(let reason):
             VStack(alignment: .leading, spacing: 6) {
                 Text("The voice couldn't load")
@@ -288,8 +448,8 @@ private struct VoiceStatusBanner: View {
                 .font(.footnote)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .padding(14)
+            .card(radius: Theme.controlRadius + 4)
         case .notLoaded, .ready:
             EmptyView()
         }
@@ -336,32 +496,31 @@ struct NowReadingBar: View {
                 model.open(book)
                 showLibrary()
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(book.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Text(playing ? "Reading now" : "Paused")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    BookCover(title: book.title, width: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(book.title)
+                            .font(Theme.title(.subheadline))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Text(playing ? "Reading now" : "Paused")
+                            .font(.caption)
+                            .foregroundStyle(playing ? Theme.berry : Theme.inkSoft)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            Button {
+            PlayButton(playing: playing, size: 40) {
                 Task { await model.togglePlayback() }
-            } label: {
-                Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
             }
-            .accessibilityLabel(playing ? "Pause" : "Play")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.vertical, 9)
+        .card(radius: Theme.controlRadius + 6)
     }
 }
 
@@ -375,7 +534,7 @@ private struct ImportingOverlay: View {
                     .font(.subheadline)
             }
             .padding(24)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .card()
         }
     }
 }

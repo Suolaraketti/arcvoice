@@ -77,6 +77,7 @@ struct TeamsView: View {
             }
         } else {
             List {
+                Group {
                 if !data.programs.isEmpty {
                     Section("Influencer programs") {
                         ForEach(data.programs) { program in
@@ -101,7 +102,10 @@ struct TeamsView: View {
                     LinksSection(title: "Your pages", links: $tracker.data.myLinks,
                                  suggestions: ["Goodreads", "Instagram", "TikTok", "Amazon", "StoryGraph"])
                 }
+                }
+                .listRowBackground(Theme.card)
             }
+            .onPaper()
         }
     }
 
@@ -118,7 +122,7 @@ private struct ProgramRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(program.name.isEmpty ? "Untitled program" : program.name)
-                .font(.headline)
+                .font(Theme.title(.headline))
             let done = program.doneThisMonth()
             if program.postsPerMonth > 0 {
                 ProgressView(value: Double(min(done, program.postsPerMonth)), total: Double(program.postsPerMonth))
@@ -143,7 +147,7 @@ private struct NextPostText: View {
         let days = DueText.days(until: post.date)
         Text("Next: \(post.label.isEmpty ? "a post" : post.label), \(post.date.formatted(.dateTime.month(.abbreviated).day()))")
             .font(.caption.weight(.medium))
-            .foregroundStyle(days < 0 ? Color.red : days <= 7 ? Color.orange : Color.secondary)
+            .foregroundStyle(days < 0 ? Theme.overdue : days <= 7 ? Theme.soon : Theme.inkSoft)
     }
 }
 
@@ -154,7 +158,7 @@ private struct TeamRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(team.name.isEmpty ? "Untitled team" : team.name)
-                .font(.headline)
+                .font(Theme.title(.headline))
             Text([team.author.isEmpty ? nil : "For \(team.author)",
                   books == 0 ? nil : books == 1 ? "1 ARC" : "\(books) ARCs"]
                 .compactMap { $0 }.joined(separator: " \u{00B7} "))
@@ -203,10 +207,10 @@ private struct TeamEditor: View {
     }
 
     var body: some View {
-        Form {
+        ThemedForm {
             Section {
                 TextField("Team name", text: $team.name)
-                    .font(.title3.weight(.semibold))
+                    .font(Theme.title(.title3))
                 TextField("Author it is for", text: $team.author)
             }
             if !team.author.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -312,10 +316,10 @@ private struct ProgramEditor: View {
     @State private var confirmingDelete = false
 
     var body: some View {
-        Form {
+        ThemedForm {
             Section {
                 TextField("Program or agency", text: $program.name)
-                    .font(.title3.weight(.semibold))
+                    .font(Theme.title(.title3))
                 Stepper(value: $program.postsPerMonth, in: 0...60) {
                     Text(program.postsPerMonth == 0 ? "No set number of posts"
                          : program.postsPerMonth == 1 ? "1 post a month" : "\(program.postsPerMonth) posts a month")
@@ -498,7 +502,7 @@ private struct PostRow: View {
             } label: {
                 Image(systemName: post.done ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundStyle(post.done ? Color.green : Color.secondary)
+                    .foregroundStyle(post.done ? Theme.done : Color.secondary)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(post.done ? "Posted" : "Not posted yet")

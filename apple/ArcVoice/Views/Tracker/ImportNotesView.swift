@@ -23,7 +23,7 @@ struct ImportNotesView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 pasteSection
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     if found.isEmpty {

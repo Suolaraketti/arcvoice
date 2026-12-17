@@ -131,6 +131,7 @@ struct ChapterList: View {
                     }
                 }
                 .listStyle(.plain)
+                .onPaper()
                 // A search with no match would otherwise leave a blank sheet.
                 .overlay {
                     if shown.isEmpty {

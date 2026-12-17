@@ -141,7 +141,7 @@ struct GuideView: View {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(content.title)
-                        .font(.largeTitle.bold())
+                        .font(Theme.title(.largeTitle, weight: .bold))
                     Text(content.lead)
                         .font(.body)
                         .foregroundStyle(.secondary)

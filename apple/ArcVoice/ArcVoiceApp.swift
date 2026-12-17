@@ -10,6 +10,14 @@ struct ArcVoiceApp: App {
     init() {
         #if os(iOS)
         BackgroundPreparation.register()
+        // Screen titles are set in the same serif as book titles.
+        func serif(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            return base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: size) } ?? base
+        }
+        let ink = UIColor(Theme.ink)
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: serif(34, .bold), .foregroundColor: ink]
+        UINavigationBar.appearance().titleTextAttributes = [.font: serif(17, .semibold), .foregroundColor: ink]
         #endif
     }
 

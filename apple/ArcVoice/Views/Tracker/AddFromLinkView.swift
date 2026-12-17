@@ -49,7 +49,7 @@ struct AddFromLinkView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 linkSection
                 if step == .done, let found {
                     if nothingFound(found) {

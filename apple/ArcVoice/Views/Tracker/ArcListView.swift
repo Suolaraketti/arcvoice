@@ -118,6 +118,7 @@ struct ArcListView: View {
         } else {
             List {
                 filters
+                    .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 if groups.isEmpty {
@@ -133,14 +134,18 @@ struct ArcListView: View {
                     } header: {
                         HStack {
                             Text(group.title)
+                                .font(Theme.title(.subheadline))
+                                .foregroundStyle(Theme.ink)
                             Spacer()
                             Text("\(group.entries.count)")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.inkSoft)
                         }
+                        .textCase(nil)
                     }
                 }
             }
             .listStyle(.plain)
+            .onPaper()
         }
     }
 
@@ -156,6 +161,9 @@ struct ArcListView: View {
                 withAnimation { tracker.setStage(stage, for: entry.id) }
             }
         }
+        .padding(.vertical, 4)
+        .listRowBackground(Color.clear)
+        .listRowSeparatorTint(Theme.line)
         .swipeActions(edge: .leading) {
             if let next = entry.stage.next {
                 Button {
@@ -222,19 +230,19 @@ struct ArcListView: View {
         }
     }
 
-    private func chip(_ title: String, count: Int, selected: Bool, color: Color = .accentColor,
+    private func chip(_ title: String, count: Int, selected: Bool, color: Color = Theme.berry,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Text(title)
                 Text("\(count)")
-                    .foregroundStyle(selected ? .white.opacity(0.85) : .secondary)
+                    .foregroundStyle(selected ? Theme.onBerry.opacity(0.8) : Theme.inkSoft)
             }
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .foregroundStyle(selected ? .white : .primary)
-            .background(selected ? color : Color.secondary.opacity(0.12), in: Capsule())
+            .foregroundStyle(selected ? Theme.onBerry : Theme.ink)
+            .background(selected ? color : Theme.blush.opacity(0.55), in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -283,8 +291,8 @@ struct ArcListView: View {
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .foregroundStyle(chosen != nil ? .white : .primary)
-            .background(chosen != nil ? Color.accentColor : Color.secondary.opacity(0.12), in: Capsule())
+            .foregroundStyle(chosen != nil ? Theme.onBerry : Theme.ink)
+            .background(chosen != nil ? Theme.berry : Theme.blush.opacity(0.55), in: Capsule())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -408,12 +416,13 @@ struct ArcRow: View {
             CoverThumb(entry: entry, width: 44)
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.title.isEmpty ? "Untitled" : entry.title)
-                    .font(.headline)
+                    .font(Theme.title(.headline))
+                    .foregroundStyle(Theme.ink)
                     .lineLimit(2)
                 if !entry.author.isEmpty {
                     Text(entry.author)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSoft)
                         .lineLimit(1)
                 }
                 if let due = entry.nextDue() {
@@ -459,7 +468,7 @@ struct ChecklistSettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     ForEach($steps) { $step in
                         TextField("Step", text: $step.title)

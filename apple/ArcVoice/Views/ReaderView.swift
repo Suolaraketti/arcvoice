@@ -38,7 +38,6 @@ struct ReaderView: View {
     var body: some View {
         VStack(spacing: 0) {
             ReaderPassage(bookmark: bookmark)
-            Divider()
             ReaderControls(
                 showChapters: { contents = .chapters },
                 askForPage: {
@@ -47,10 +46,19 @@ struct ReaderView: View {
                 },
                 bookmark: bookmark
             )
-            .padding(.horizontal)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 6)
+            // The controls sit on their own sheet over the page, so the
+            // text scrolls away under a soft edge instead of a hard rule.
+            .background {
+                UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
+                    .fill(Theme.card)
+                    .shadow(color: Theme.shade.opacity(0.08), radius: 18, y: -6)
+                    .ignoresSafeArea(edges: .bottom)
+            }
         }
+        .background { PaperBackground() }
         .navigationTitle(player.book?.title ?? "")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -163,7 +171,7 @@ private struct ReaderPassage: View {
         let bookmarked = Set(model.bookmarks.flatMap { Array($0.sentences) })
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(visibleRange), id: \.self) { index in
                         let isBookmarked = bookmarked.contains(index)
                         SentenceRow(
@@ -179,10 +187,14 @@ private struct ReaderPassage: View {
                         .id(index)
                     }
                 }
-                .padding()
+                .padding(.horizontal, 22)
+                .padding(.vertical, 20)
+                // A comfortable measure on a Mac or an iPad.
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
             .onChange(of: player.currentIndex) { _, newValue in
-                withAnimation(.easeInOut(duration: 0.25)) {
+                withAnimation(.easeInOut(duration: 0.35)) {
                     proxy.scrollTo(newValue, anchor: .center)
                 }
             }
@@ -211,26 +223,37 @@ private struct SentenceRow: View, Equatable {
     }
 
     var body: some View {
+        // Every sentence is set the same, so the page holds still as the
+        // reading moves down it. The one being spoken is in full ink on a
+        // wash of blush; the rest step back.
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(text)
-                .font(isCurrent ? .title3.weight(.medium) : .body)
-                .foregroundStyle(isCurrent ? .primary : .secondary)
+                .font(Theme.reading)
+                .lineSpacing(5)
+                .foregroundStyle(isCurrent ? Theme.ink : Theme.inkFaint)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if bookmarked {
                 // The quote's first sentence carries the bookmark. The rest
                 // of a longer quote gets a quiet rule in the same place.
                 Image(systemName: "bookmark.fill")
                     .font(.caption)
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(Theme.berry)
                     .opacity(startsQuote ? 1 : 0)
                     .overlay {
                         if !startsQuote {
-                            Capsule().fill(.tint.opacity(0.45)).frame(width: 2)
+                            Capsule().fill(Theme.berry.opacity(0.45)).frame(width: 2)
                         }
                     }
                     .accessibilityLabel("Bookmarked")
             }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Theme.blush.opacity(isCurrent ? 0.75 : 0))
+        }
+        .animation(.easeInOut(duration: 0.3), value: isCurrent)
         .contentShape(Rectangle())
         .onTapGesture { player.seek(to: index) }
         .contextMenu {
@@ -322,7 +345,7 @@ private struct ReaderControls: View {
             .padding(.leading, 12)
             .padding(.trailing, 6)
             .padding(.vertical, 8)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+            .background(Theme.blush.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .transition(.opacity)
         }
     }
@@ -339,18 +362,18 @@ private struct ReaderControls: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(player.chapters[index].title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .font(Theme.title(.headline))
+                            .foregroundStyle(Theme.ink)
                             .lineLimit(1)
                         Text(pagesLeft(inChapter: index))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.inkSoft)
                             .monospacedDigit()
                     }
                     Spacer()
                     Image(systemName: "chevron.up")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSoft)
                 }
                 .contentShape(Rectangle())
             }
@@ -409,7 +432,7 @@ private struct ReaderControls: View {
                 .accessibilityHint("Go to a page")
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.inkSoft)
             .monospacedDigit()
         }
     }
@@ -442,7 +465,7 @@ private struct ReaderControls: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Theme.inkSoft)
         .lineLimit(2)
         .multilineTextAlignment(.center)
     }
@@ -460,20 +483,16 @@ private struct ReaderControls: View {
             if !player.chapters.isEmpty {
                 transportButton("backward.end.fill", "Previous chapter") { player.skipChapter(by: -1) }
             }
-            transportButton("gobackward", "Back one sentence") { player.skip(by: -1) }
+            transportButton("backward.fill", "Back one sentence") { player.skip(by: -1) }
 
-            Button {
+            PlayButton(playing: player.state == .playing) {
                 Task { await model.togglePlayback() }
-            } label: {
-                Image(systemName: player.state == .playing ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 68))
             }
-            .accessibilityLabel(player.state == .playing ? "Pause" : "Play")
             // Space bar on a Mac or an iPad keyboard.
             .keyboardShortcut(.space, modifiers: [])
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 10)
 
-            transportButton("goforward", "Forward one sentence") { player.skip(by: 1) }
+            transportButton("forward.fill", "Forward one sentence") { player.skip(by: 1) }
             if !player.chapters.isEmpty {
                 transportButton("forward.end.fill", "Next chapter") { player.skipChapter(by: 1) }
             }
@@ -484,9 +503,11 @@ private struct ReaderControls: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.title2)
+                .foregroundStyle(Theme.ink)
                 .frame(width: 52, height: 52)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(PressableStyle())
         .accessibilityLabel(label)
     }
 

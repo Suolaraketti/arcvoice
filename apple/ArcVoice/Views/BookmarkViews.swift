@@ -80,6 +80,7 @@ struct BookmarkList: View {
                 }
             }
             .listStyle(.plain)
+            .onPaper()
             // A search with no match would otherwise leave a blank sheet.
             .overlay {
                 if shown.isEmpty {
@@ -149,7 +150,7 @@ struct BookmarkEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(Array(passage), id: \.self) { index in
