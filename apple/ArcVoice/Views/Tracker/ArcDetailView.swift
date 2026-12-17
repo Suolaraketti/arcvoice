@@ -421,9 +421,9 @@ private struct TeamsAndPostsSection: View {
                         }
                     }
                 }
-                ForEach(posts, id: \.post.id) { item in
-                    TrackerLinkRow(destination: .program(item.program.id)) {
-                        PlannedPostLine(program: item.program, post: item.post)
+                ForEach(posts) { planned in
+                    TrackerLinkRow(destination: planned.destination) {
+                        PlannedPostLine(planned: planned)
                     }
                 }
                 if teams.isEmpty, !author.isEmpty {
@@ -439,24 +439,25 @@ private struct TeamsAndPostsSection: View {
                 Text(posts.isEmpty ? "Street team" : "Street team and posts")
             } footer: {
                 if !posts.isEmpty {
-                    Text("Posts in your influencer programs that name \(author.isEmpty ? "this book" : author) show here.")
+                    Text("Posts planned in your street teams and influencer programs for \(author.isEmpty ? "this book" : author) show here.")
                 }
             }
         }
     }
 }
 
-/// A post planned in a program, on the ARC's page: what, when, and where.
+/// A post planned in a program or street team, on the ARC's page: what,
+/// when, and where.
 private struct PlannedPostLine: View {
-    let program: InfluencerProgram
-    let post: ScheduledPost
+    let planned: PlannedPost
+    private var post: ScheduledPost { planned.post }
 
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(post.label.isEmpty ? "Post" : post.label), \(day)")
                     .foregroundStyle(post.done ? .secondary : .primary)
-                Text(post.done ? "Posted \u{00B7} \(programName)" : programName)
+                Text(post.done ? "Posted \u{00B7} \(planned.place)" : planned.place)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -464,10 +465,6 @@ private struct PlannedPostLine: View {
             Image(systemName: post.done ? "checkmark.circle.fill" : "calendar")
                 .foregroundStyle(post.done ? Color.green : Color.accentColor)
         }
-    }
-
-    private var programName: String {
-        program.name.isEmpty ? "Influencer program" : program.name
     }
 
     /// "Dec 14", with the year when it is not this one.

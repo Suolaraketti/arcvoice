@@ -1,21 +1,30 @@
 import Foundation
 
-/// An author's street team she is on: who it is for, where it lives, and
-/// what she has noted about it.
+/// An author's street team she is on: who it is for, where it lives, the
+/// posts she has planned for it, and what she has noted about it.
 struct StreetTeam: Identifiable, Hashable, Sendable {
     let id: UUID
     var name: String
     var author: String
+    /// Posts planned for the team: a cover reveal, release day.
+    var posts: [ScheduledPost]
     var links: [ArcLink]
     var notes: String
     var extras: [String: JSONValue] = [:]
 
-    init(id: UUID = UUID(), name: String, author: String = "", links: [ArcLink] = [], notes: String = "") {
+    init(id: UUID = UUID(), name: String, author: String = "", posts: [ScheduledPost] = [],
+         links: [ArcLink] = [], notes: String = "") {
         self.id = id
         self.name = name
         self.author = author
+        self.posts = posts
         self.links = links
         self.notes = notes
+    }
+
+    /// The next post not done yet, from today on or overdue.
+    func nextPost() -> ScheduledPost? {
+        posts.filter { !$0.done }.min { $0.date < $1.date }
     }
 }
 
@@ -115,11 +124,33 @@ extension TrackerFile {
         entries.filter { post.isAbout($0) }
     }
 
-    /// Posts planned for this ARC in any program, soonest first.
-    func posts(for entry: ArcEntry) -> [(program: InfluencerProgram, post: ScheduledPost)] {
-        programs
-            .flatMap { program in program.posts.filter { $0.isAbout(entry) }.map { (program, $0) } }
-            .sorted { $0.post.date < $1.post.date }
+    /// The ARCs a post planned in a street team names. The team is already
+    /// about one author, so only that author's books are looked at, and a
+    /// word of the title is enough.
+    func entries(for post: ScheduledPost, in team: StreetTeam) -> [ArcEntry] {
+        entries(by: team.author).filter { post.names($0) }
+    }
+
+    /// Posts planned for this ARC in any program or street team, soonest
+    /// first. A team's post is for every book of its author unless it names
+    /// one of them.
+    func posts(for entry: ArcEntry) -> [PlannedPost] {
+        let inPrograms = programs.flatMap { program in
+            program.posts.filter { $0.isAbout(entry) }.map {
+                PlannedPost(post: $0, place: program.name.isEmpty ? "Influencer program" : program.name,
+                            destination: .program(program.id))
+            }
+        }
+        let inTeams = teams(for: entry).flatMap { team in
+            let books = entries(by: team.author)
+            return team.posts
+                .filter { post in post.names(entry) || !books.contains { post.names($0) } }
+                .map {
+                    PlannedPost(post: $0, place: team.name.isEmpty ? "Street team" : team.name,
+                                destination: .team(team.id))
+                }
+        }
+        return (inPrograms + inTeams).sorted { $0.post.date < $1.post.date }
     }
 
     /// The ARC that is this library book: the one linked to it, else the
@@ -132,6 +163,15 @@ extension TrackerFile {
     }
 }
 
+/// A planned post with where it was planned: the program or street team,
+/// and the screen that has it.
+struct PlannedPost: Identifiable {
+    let post: ScheduledPost
+    let place: String
+    let destination: TrackerDestination
+    var id: UUID { post.id }
+}
+
 extension ScheduledPost {
     /// Her notes name a post by the author ("Dahlia", "Taylor") or the
     /// book. A post is about an ARC when its label has a word of the
@@ -142,6 +182,16 @@ extension ScheduledPost {
         if !Set(words).isDisjoint(with: Self.words(entry.author)) { return true }
         let labelKey = ArcEntry.matchKey(label)
         return labelKey.count >= 4 && ArcEntry.matchKey(entry.title).hasPrefix(labelKey)
+    }
+
+    /// True when the label names this book: it starts the title, or has one
+    /// of the title's longer words ("Thorns cover reveal"). Looser than
+    /// `isAbout`, so only for choosing among one author's books.
+    func names(_ entry: ArcEntry) -> Bool {
+        let labelKey = ArcEntry.matchKey(label)
+        if labelKey.count >= 4, ArcEntry.matchKey(entry.title).hasPrefix(labelKey) { return true }
+        let title = Set(Self.words(entry.title).filter { $0.count >= 4 })
+        return !title.isDisjoint(with: Self.words(label))
     }
 
     /// Words of three letters or more, lowercased: long enough not to match
@@ -161,6 +211,7 @@ extension StreetTeam: Codable {
         id = read("id", UUID())
         name = read("name", "")
         author = read("author", "")
+        posts = read.list("posts")
         links = read.list("links")
         notes = read("notes", "")
         extras = read.leftovers()
@@ -171,6 +222,7 @@ extension StreetTeam: Codable {
         try write("id", id)
         try write("name", name)
         try write("author", author)
+        try write("posts", posts)
         try write("links", links)
         try write("notes", notes)
     }

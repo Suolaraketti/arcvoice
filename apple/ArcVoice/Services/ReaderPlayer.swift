@@ -5,7 +5,7 @@ import os
 
 /// Plays a book one sentence at a time.
 ///
-/// Kokoro renders a sentence several times faster than it takes to speak it,
+/// The voice renders a sentence several times faster than it takes to speak it,
 /// so the player keeps a few sentences rendered ahead of the one being spoken.
 /// Each rendered sentence is handed to an `AVAudioPlayerNode` as its own
 /// buffer; when a buffer finishes playing, the position moves forward one

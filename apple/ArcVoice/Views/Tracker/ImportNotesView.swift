@@ -125,8 +125,12 @@ struct ImportNotesView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(team.name)
-                            if !team.author.isEmpty {
-                                Text("For \(team.author)")
+                            let detail = [team.author.isEmpty ? nil : "For \(team.author)",
+                                          team.posts.isEmpty ? nil
+                                            : team.posts.count == 1 ? "1 post planned" : "\(team.posts.count) posts planned"]
+                                .compactMap { $0 }
+                            if !detail.isEmpty {
+                                Text(detail.joined(separator: " \u{00B7} "))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }

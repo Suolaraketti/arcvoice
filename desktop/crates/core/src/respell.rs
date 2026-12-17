@@ -5,8 +5,8 @@
 //! this: it is given phonemes. Each word here was found by the pronunciation
 //! audit (`tools/pronunciation-audit`): wrong in every take with several
 //! seeds, then the respelling was rendered in real sentences with several
-//! seeds and kept only when Whisper heard the intended word in (nearly) all
-//! of them.
+//! seeds and kept only when Whisper, or a phoneme recogniser for a wrong
+//! vowel, heard the intended word in (nearly) all of them.
 //!
 //! Only the text given to Phonon changes. The screen, the sentence positions
 //! and the sentence's seed (taken from the text before respelling) stay as
@@ -20,12 +20,22 @@ use std::sync::OnceLock;
 /// Word (lowercase) and how to spell it for Phonon.
 ///
 /// Heard right in 18 takes (3 sentences, 6 seeds) as written against
-/// respelled: indefatigable 9, in-de-fatigable 18. Nothing else tested
-/// cleared that bar: lichen/lyken 13 against 17, heave/heev 13 against 17
-/// and studious/stoo-dee-us 11 against 16 are too close to tell from chance
-/// with 18 takes, and the other words were said right as written in new
-/// sentences.
-const RESPELLINGS: &[(&str, &str)] = &[("indefatigable", "in-de-fatigable")];
+/// respelled: indefatigable 9, in-de-fatigable 18. Nothing else in that
+/// batch cleared the bar: lichen/lyken 13 against 17, heave/heev 13 against
+/// 17 and studious/stoo-dee-us 11 against 16 are too close to tell from
+/// chance with 18 takes, and the other words were said right as written in
+/// new sentences.
+///
+/// Two words she and her husband heard said wrong, checked the same way but
+/// with a phoneme recogniser, which hears a wrong vowel where Whisper still
+/// writes the word (`tools/pronunciation-audit/spot.py`):
+/// - icily was "iss-ily" in 18 of 18 takes; eye-sily was right in 18.
+///   ("icely" lost a syllable, "ice-ily" was right in 14.)
+/// - "Roger that" was "row-ger" with a hard or flapped g in 12 of 12 takes,
+///   though the name was right in "Roger opened the door". Rodger was right
+///   in 18 of 18, in both uses.
+const RESPELLINGS: &[(&str, &str)] =
+    &[("indefatigable", "in-de-fatigable"), ("icily", "eye-sily"), ("roger", "Rodger")];
 
 struct Table {
     pattern: Regex,

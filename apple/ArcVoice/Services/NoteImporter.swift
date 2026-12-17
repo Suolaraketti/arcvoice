@@ -252,6 +252,11 @@ struct NoteImport: Sendable {
                 }
                 return
             }
+            // "12/14 cover reveal" under a team is a post planned for it.
+            if !result.teams.isEmpty, let post = NoteImport.scheduledPost(in: line, now: now) {
+                result.teams[result.teams.count - 1].posts.append(post)
+                return
+            }
             result.teams.append(NoteImport.team(from: NoteImport.withoutBullet(line)))
         }
 
@@ -496,10 +501,18 @@ struct NoteImport: Sendable {
             let key = ArcEntry.matchKey(team.name)
             if let index = file.teams.firstIndex(where: { ArcEntry.matchKey($0.name) == key }) {
                 if file.teams[index].author.isEmpty { file.teams[index].author = team.author }
+                for post in team.posts where !file.teams[index].posts.contains(where: {
+                    Calendar.current.isDate($0.date, inSameDayAs: post.date)
+                        && $0.label.caseInsensitiveCompare(post.label) == .orderedSame
+                }) {
+                    file.teams[index].posts.append(post)
+                    summary.newPosts += 1
+                }
                 NoteImport.add(team.links, to: &file.teams[index].links)
             } else {
                 file.teams.append(team)
                 summary.newTeams += 1
+                summary.newPosts += team.posts.count
             }
         }
         for program in programs {

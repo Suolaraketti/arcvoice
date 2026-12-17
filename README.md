@@ -76,9 +76,10 @@ reaches every device at once.
 - Mac: media keys, space bar to play and pause, drag a book onto the window.
 - Windows: space bar and arrow keys, drag a book onto the window.
 
-The voices download once on first launch (about 350 MB). The expressive
-voices are a separate, optional download (about 70 MB). After that the app needs
-no network.
+On iPhone and Mac the voices (Phonon, 13 narrators) download once on first
+launch, about 70 MB. Those apps no longer load Kokoro and delete its files
+when they update. The Windows app still downloads Kokoro (about 350 MB) with
+Phonon as a separate, optional download. After that the app needs no network.
 
 ## Build the iPhone and Mac apps
 

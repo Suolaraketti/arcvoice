@@ -96,7 +96,21 @@ struct ReaderView: View {
             GuideView()
         }
         .sensoryFeedback(.success, trigger: bookmarksMade)
+        #if os(iOS)
+        // Reading along: while the book plays on this screen the phone does
+        // not dim and lock. Paused, finished or stopped by the sleep timer,
+        // it locks after its usual time again.
+        .onReceive(player.$state.map { $0 == .playing }.removeDuplicates()
+            .combineLatest(model.$keepsScreenOn.removeDuplicates())) { playing, wanted in
+            UIApplication.shared.isIdleTimerDisabled = playing && wanted
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        #endif
         .onAppear {
+            #if os(iOS)
+            // Coming back from another tab: nothing changed, so nothing above fires.
+            UIApplication.shared.isIdleTimerDisabled = player.state == .playing && model.keepsScreenOn
+            #endif
             // The first book opened in this version starts with the tour.
             if !UserDefaults.standard.bool(forKey: GuideView.seenKey) { showingGuide = true }
         }
@@ -624,33 +638,11 @@ private struct SettingsMenu: View {
         Menu {
             if !model.voices.isEmpty {
                 Picker("Voice", selection: $model.selectedVoice) {
-                    Section("Voices") {
-                        ForEach(model.voices.filter { !$0.expressive }, id: \.id) { voice in
-                            Text(voice.label).tag(voice.id)
-                        }
-                    }
-                    if model.hasExpressiveVoices {
-                        Section("Expressive voices") {
-                            ForEach(model.voices.filter(\.expressive), id: \.id) { voice in
-                                Text(voice.label).tag(voice.id)
-                            }
-                        }
+                    ForEach(model.voices, id: \.id) { voice in
+                        Text(voice.label).tag(voice.id)
                     }
                 }
                 .pickerStyle(.menu)
-
-                if let progress = model.expressiveDownloadProgress {
-                    Text("Downloading expressive voices, \(Int((progress * 100).rounded()))%")
-                } else if !model.hasExpressiveVoices {
-                    Button {
-                        Task { await model.downloadExpressiveVoices() }
-                    } label: {
-                        Label(
-                            model.expressiveDownloadError == nil
-                                ? "Get expressive voices (70 MB)" : "Retry expressive voices download",
-                            systemImage: "arrow.down.circle")
-                    }
-                }
             }
 
             // Rendering the voice is what uses the battery. Done on the
@@ -664,13 +656,21 @@ private struct SettingsMenu: View {
                 }
             }
 
+            #if os(iOS)
+            Section("Screen") {
+                Toggle(isOn: $model.keepsScreenOn) {
+                    Label("Keep screen on while playing", systemImage: "sun.max")
+                }
+            }
+            #endif
+
             Button {
                 showGuide()
             } label: {
                 Label("How ArcVoice works", systemImage: "questionmark.circle")
             }
         } label: {
-            Label("Voice and battery", systemImage: "slider.horizontal.3")
+            Label("Voice, battery and screen", systemImage: "slider.horizontal.3")
         }
         .onReceive(model.player.$preparedMinutes.removeDuplicates()) { preparedMinutes = $0 }
     }

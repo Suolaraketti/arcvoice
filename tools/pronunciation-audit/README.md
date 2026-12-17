@@ -137,6 +137,16 @@ exhausted the 8 GB Mac's memory. What finished:
   errors come from the sentence and the take, not the word, so the
   re-render check below should help more than a longer table.
 
+- **Two words heard wrong in her books** (reported after the audit): "icily"
+  said like "Sicily" without the S, and "Roger that!" said "row-ger".
+  Whisper writes the right word for both, so `spot.py` renders them and
+  prints what a phoneme recogniser hears (`texts/spot-icily-roger.json`, 3
+  sentences, 6 seeds, results in `.cache/results/spot-spot-icily-roger.json`).
+  icily was wrong in 18 of 18 takes and eye-sily right in 18 of 18. "Roger
+  that" was wrong in 12 of 12 (hard or flapped g), yet "Roger opened the
+  door" was right in 6 of 6; Rodger was right in 18 of 18. Both are in the
+  table. This is the quick way to check a word someone reports.
+
 **Not done:** the heteronym check (`./run.sh heteronyms`, needs the
 wav2vec2 phoneme model already in `.cache/hf`), the temperature sweep, and
 respelling verification on the sentences that originally failed. Whisper

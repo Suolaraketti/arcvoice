@@ -20,11 +20,10 @@ enum SpeechEngineError: LocalizedError {
 /// renders it, and adds the pause that should follow it. One engine
 /// everywhere means a fix reaches every platform at once.
 ///
-/// Two families of voices live in it. Kokoro's are the default: in listening
-/// tests they read fiction the most naturally and accurately (about 350 MB).
-/// Phonon's "expressive" voices are an optional extra (about 70 MB), fetched
-/// only when asked for. Devices that already have Phonon from an earlier
-/// version keep it.
+/// The app speaks with Phonon's voices (about 70 MB, downloaded once). The
+/// engine can also run Kokoro, which earlier versions used as the default;
+/// she disliked it in a listening comparison, so the app no longer loads it
+/// and gives its space back.
 ///
 /// An actor because the engine is not thread safe and each render blocks for
 /// a moment; this keeps every call in a single queue, off the main thread.
@@ -32,14 +31,13 @@ actor SpeechEngine {
 
     /// The engine always produces 24 kHz mono audio.
     static let sampleRate: Double = 24_000
-    static let defaultVoice = "af_heart"
+    /// Her favourite in listening.
+    static let defaultVoice = "phonon/Juniper"
 
     struct Voice: Hashable, Sendable {
         let id: String
         /// "Harper (US, female)".
         let label: String
-        /// One of Phonon's optional expressive voices.
-        let expressive: Bool
     }
 
     private var engine: OpaquePointer?
@@ -76,51 +74,35 @@ actor SpeechEngine {
     }
 
     private static func phononDirectory() throws -> URL { try directory("Phonon") }
-    private static func kokoroDirectory() throws -> URL { try directory("KokoroONNX") }
 
-    /// Loads the voices, downloading Kokoro the first time. Returns them,
+    /// Loads the voices, downloading them the first time. Returns them,
     /// best first.
     func load(progress: @escaping @Sendable (Double, String) -> Void) async throws -> [Voice] {
         if engine != nil { return voices }
 
-        let kokoro = try Self.kokoroDirectory()
-        try await Self.download(Self.files(arcvoice_kokoro_downloads()), into: kokoro, progress: progress)
+        let phonon = try Self.phononDirectory()
+        try await Self.download(Self.files(arcvoice_phonon_downloads()), into: phonon, progress: progress)
         progress(1, "Loading the voice")
 
-        let phonon = try Self.phononDirectory()
-        let phononReady = Self.isDownloaded(Self.files(arcvoice_phonon_downloads()), in: phonon)
         var error: UnsafeMutablePointer<CChar>?
-        let opened = arcvoice_engine_open(
-            phononReady ? phonon.path : nil, kokoro.appendingPathComponent("kokoro-v1.0.onnx").path,
-            kokoro.appendingPathComponent("voices-v1.0.bin").path, Self.threads, &error)
-        guard let opened else {
+        guard let opened = arcvoice_engine_open(phonon.path, nil, nil, Self.threads, &error) else {
             throw SpeechEngineError.engine(Self.take(error) ?? "The voice could not be loaded.")
         }
         engine = opened
         voices = readVoices()
+        // Kokoro's files (about 350 MB) are no longer used. Only once the
+        // voices that replace it are loaded, give that space back.
+        if !voices.isEmpty { Self.removeKokoroFiles() }
         // The first render is slower than the rest. Take that hit now.
         _ = try? synthesize("Ready.", voice: Self.defaultVoice, speed: 1, after: .sentence)
         return voices
     }
 
-    /// True once Phonon's expressive voices are on this device.
-    func hasExpressiveVoices() -> Bool {
-        voices.contains { $0.expressive }
-    }
-
-    /// Downloads Phonon's expressive voices (about 70 MB) and adds them.
-    func addExpressiveVoices(progress: @escaping @Sendable (Double, String) -> Void) async throws -> [Voice] {
-        guard let engine else { throw SpeechEngineError.notLoaded }
-        if hasExpressiveVoices() { return voices }
-        let phonon = try Self.phononDirectory()
-        try await Self.download(Self.files(arcvoice_phonon_downloads()), into: phonon, progress: progress)
-        progress(1, "Loading the expressive voices")
-        var error: UnsafeMutablePointer<CChar>?
-        guard arcvoice_engine_add_phonon(engine, phonon.path, Self.threads, &error) else {
-            throw SpeechEngineError.engine(Self.take(error) ?? "The expressive voices could not be loaded.")
-        }
-        voices = readVoices()
-        return voices
+    private static func removeKokoroFiles() {
+        guard let support = try? FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+        else { return }
+        try? FileManager.default.removeItem(at: support.appendingPathComponent("KokoroONNX", isDirectory: true))
     }
 
     private func readVoices() -> [Voice] {
@@ -130,7 +112,7 @@ actor SpeechEngine {
             .compactMap { line in
                 let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
                 guard fields.count == 3 else { return nil }
-                return Voice(id: String(fields[0]), label: String(fields[1]), expressive: fields[2] == "1")
+                return Voice(id: String(fields[0]), label: String(fields[1]))
             }
     }
 
@@ -167,13 +149,6 @@ actor SpeechEngine {
         return Array(UnsafeBufferPointer(start: samples, count: count))
     }
 
-    /// The phonemes a sentence is spoken with by the Kokoro voices, for
-    /// looking into a word they say oddly.
-    func phonemes(for text: String) -> String? {
-        guard let engine else { return nil }
-        return Self.take(arcvoice_engine_phonemize(engine, text, false))
-    }
-
     /// Copies a string from the engine and frees the original.
     private static func take(_ pointer: UnsafeMutablePointer<CChar>?) -> String? {
         guard let pointer else { return nil }
@@ -204,10 +179,6 @@ actor SpeechEngine {
     private static func isComplete(_ url: URL, expected: Int64) -> Bool {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         return Int64(size) >= expected * 9 / 10
-    }
-
-    private static func isDownloaded(_ files: [RemoteFile], in directory: URL) -> Bool {
-        !files.isEmpty && files.allSatisfy { isComplete(directory.appendingPathComponent($0.path), expected: $0.bytes) }
     }
 
     private static func download(

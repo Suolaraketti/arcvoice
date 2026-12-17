@@ -128,13 +128,22 @@ private struct ProgramRow: View {
                     .foregroundStyle(.secondary)
             }
             if let next = program.nextPost() {
-                let days = DueText.days(until: next.date)
-                Text("Next: \(next.label.isEmpty ? "a post" : next.label), \(next.date.formatted(.dateTime.month(.abbreviated).day()))")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(days < 0 ? Color.red : days <= 7 ? Color.orange : Color.secondary)
+                NextPostText(post: next)
             }
         }
         .padding(.vertical, 3)
+    }
+}
+
+/// "Next: Maya, Dec 14", orange within a week and red once overdue.
+private struct NextPostText: View {
+    let post: ScheduledPost
+
+    var body: some View {
+        let days = DueText.days(until: post.date)
+        Text("Next: \(post.label.isEmpty ? "a post" : post.label), \(post.date.formatted(.dateTime.month(.abbreviated).day()))")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(days < 0 ? Color.red : days <= 7 ? Color.orange : Color.secondary)
     }
 }
 
@@ -151,6 +160,9 @@ private struct TeamRow: View {
                 .compactMap { $0 }.joined(separator: " \u{00B7} "))
             .font(.subheadline)
             .foregroundStyle(.secondary)
+            if let next = team.nextPost() {
+                NextPostText(post: next)
+            }
         }
         .padding(.vertical, 3)
     }
@@ -228,6 +240,10 @@ private struct TeamEditor: View {
                     }
                 }
             }
+            PostSchedule(posts: $team.posts,
+                         hint: "Add what the team asks you to post, such as a cover reveal or release day, with its day. Tick it off once it is up.") {
+                tracker.data.entries(for: $0, in: team)
+            }
             LinksSection(title: "Links", links: $team.links,
                          suggestions: ["Facebook group", "Discord", "Instagram", "Sign-up form", "Author's page"])
             Section("Notes") {
@@ -249,6 +265,10 @@ private struct TeamEditor: View {
                         dismiss()
                         tracker.data.teams.removeAll { $0.id == id }
                     }
+                } message: {
+                    if !team.posts.isEmpty {
+                        Text("Its planned posts are deleted too.")
+                    }
                 }
             }
         }
@@ -263,7 +283,7 @@ private struct TeamEditor: View {
         #endif
         .onDisappear {
             if team.name.trimmingCharacters(in: .whitespaces).isEmpty, team.author.isEmpty,
-               team.links.isEmpty, team.notes.isEmpty {
+               team.posts.isEmpty, team.links.isEmpty, team.notes.isEmpty {
                 tracker.data.teams.removeAll { $0.id == team.id }
             }
         }
@@ -290,27 +310,6 @@ private struct ProgramEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var program: InfluencerProgram
     @State private var confirmingDelete = false
-    @State private var showingPast = false
-
-    /// The schedule by month, soonest first. Months before this one are
-    /// tucked away unless something in them is not done.
-    private var months: [(month: Date, posts: [Binding<ScheduledPost>])] {
-        let calendar = Calendar.current
-        let thisMonth = calendar.dateInterval(of: .month, for: Date())?.start ?? Date()
-        var grouped: [Date: [Binding<ScheduledPost>]] = [:]
-        for post in $program.posts {
-            let month = calendar.dateInterval(of: .month, for: post.wrappedValue.date)?.start ?? post.wrappedValue.date
-            grouped[month, default: []].append(post)
-        }
-        return grouped.keys.sorted()
-            .filter { showingPast || $0 >= thisMonth || grouped[$0]!.contains { !$0.wrappedValue.done } }
-            .map { month in (month, grouped[month]!.sorted { $0.wrappedValue.date < $1.wrappedValue.date }) }
-    }
-
-    private var hiddenPast: Bool {
-        let thisMonth = Calendar.current.dateInterval(of: .month, for: Date())?.start ?? Date()
-        return !showingPast && program.posts.contains { $0.date < thisMonth && $0.done }
-    }
 
     var body: some View {
         Form {
@@ -332,40 +331,9 @@ private struct ProgramEditor: View {
                     }
                 }
             }
-            ForEach(months, id: \.month) { month in
-                Section(month.month.formatted(.dateTime.month(.wide).year())) {
-                    ForEach(month.posts) { $post in
-                        PostRow(post: $post, books: tracker.data.entries(for: post))
-                            .contextMenu {
-                                Button(role: .destructive) {
-                                    program.posts.removeAll { $0.id == post.id }
-                                } label: {
-                                    Label("Delete post", systemImage: "trash")
-                                }
-                            }
-                            .swipeActions {
-                                Button(role: .destructive) {
-                                    program.posts.removeAll { $0.id == post.id }
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                    }
-                }
-            }
-            Section {
-                Button {
-                    addPost()
-                } label: {
-                    Label("Plan a post", systemImage: "calendar.badge.plus")
-                }
-                if hiddenPast {
-                    Button("Show earlier months") { showingPast = true }
-                }
-            } footer: {
-                if program.posts.isEmpty {
-                    Text("Add each post you have planned with its day, and tick it off once it is up.")
-                }
+            PostSchedule(posts: $program.posts,
+                         hint: "Add each post you have planned with its day, and tick it off once it is up.") {
+                tracker.data.entries(for: $0)
             }
             LinksSection(title: "Links", links: $program.links,
                          suggestions: ["Website", "Instagram", "Sign-up form", "Schedule"])
@@ -409,13 +377,83 @@ private struct ProgramEditor: View {
             }
         }
     }
+}
+
+/// The posts planned in a program or a street team: a section for each
+/// month, soonest first, then the button that plans another.
+private struct PostSchedule: View {
+    @Binding var posts: [ScheduledPost]
+    /// Shown under the button while nothing is planned.
+    let hint: String
+    /// The ARCs a post is about.
+    let books: (ScheduledPost) -> [ArcEntry]
+
+    @State private var showingPast = false
+
+    /// Months before this one are tucked away unless something in them is
+    /// not done.
+    private var months: [(month: Date, posts: [Binding<ScheduledPost>])] {
+        let calendar = Calendar.current
+        let thisMonth = calendar.dateInterval(of: .month, for: Date())?.start ?? Date()
+        var grouped: [Date: [Binding<ScheduledPost>]] = [:]
+        for post in $posts {
+            let month = calendar.dateInterval(of: .month, for: post.wrappedValue.date)?.start ?? post.wrappedValue.date
+            grouped[month, default: []].append(post)
+        }
+        return grouped.keys.sorted()
+            .filter { showingPast || $0 >= thisMonth || grouped[$0]!.contains { !$0.wrappedValue.done } }
+            .map { month in (month, grouped[month]!.sorted { $0.wrappedValue.date < $1.wrappedValue.date }) }
+    }
+
+    private var hiddenPast: Bool {
+        let thisMonth = Calendar.current.dateInterval(of: .month, for: Date())?.start ?? Date()
+        return !showingPast && posts.contains { $0.date < thisMonth && $0.done }
+    }
+
+    var body: some View {
+        ForEach(months, id: \.month) { month in
+            Section(month.month.formatted(.dateTime.month(.wide).year())) {
+                ForEach(month.posts) { $post in
+                    PostRow(post: $post, books: books(post))
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                posts.removeAll { $0.id == post.id }
+                            } label: {
+                                Label("Delete post", systemImage: "trash")
+                            }
+                        }
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                posts.removeAll { $0.id == post.id }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                }
+            }
+        }
+        Section {
+            Button {
+                addPost()
+            } label: {
+                Label("Plan a post", systemImage: "calendar.badge.plus")
+            }
+            if hiddenPast {
+                Button("Show earlier months") { showingPast = true }
+            }
+        } footer: {
+            if posts.isEmpty {
+                Text(hint)
+            }
+        }
+    }
 
     /// A new post the day after the last one planned, or today.
     private func addPost() {
         let today = Calendar.current.startOfDay(for: Date())
-        let last = program.posts.map(\.date).max()
+        let last = posts.map(\.date).max()
         let day = last.flatMap { $0 >= today ? Calendar.current.date(byAdding: .day, value: 1, to: $0) : nil } ?? today
-        program.posts.append(ScheduledPost(date: day, label: ""))
+        posts.append(ScheduledPost(date: day, label: ""))
     }
 }
 

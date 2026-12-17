@@ -25,10 +25,6 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var voiceState: VoiceState = .notLoaded
     @Published private(set) var voices: [SpeechEngine.Voice] = []
-    /// Progress of the optional expressive (Phonon) voices download, 0 to 1,
-    /// while it runs.
-    @Published private(set) var expressiveDownloadProgress: Double?
-    @Published var expressiveDownloadError: String?
     @Published private(set) var isImporting = false
     @Published var importError: String?
     /// The book whose reader screen is showing. Setting it navigates.
@@ -59,6 +55,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Whether the screen stays on while a book plays with the reader in
+    /// front, so she can read along without it dimming and locking.
+    @Published var keepsScreenOn: Bool {
+        didSet { UserDefaults.standard.set(keepsScreenOn, forKey: Keys.keepsScreenOn) }
+    }
+
     /// The open book's bookmarks, in the order they come in the book.
     @Published private(set) var bookmarks: [Bookmark] = []
 
@@ -66,8 +68,7 @@ final class AppModel: ObservableObject {
         static let voice = "selectedVoice"
         static let rate = "playbackRate"
         static let preparesAhead = "preparesAudioAhead"
-        /// Set once the saved voice has been moved back to Kokoro.
-        static let kokoroDefault = "voiceDefaultIsKokoro"
+        static let keepsScreenOn = "keepsScreenOnWhilePlaying"
     }
 
     private var loadTask: Task<Void, Never>?
@@ -81,12 +82,10 @@ final class AppModel: ObservableObject {
         self.player = player
 
         var savedVoice = UserDefaults.standard.string(forKey: Keys.voice) ?? SpeechEngine.defaultVoice
-        // One build defaulted to Phonon's Harper. Anyone still on that
-        // default, rather than a voice they picked, goes back to Kokoro.
-        if !UserDefaults.standard.bool(forKey: Keys.kokoroDefault) {
-            if savedVoice == "phonon/Harper" { savedVoice = SpeechEngine.defaultVoice }
+        // Kokoro's voices are gone. Anyone who was on one moves to the default.
+        if !savedVoice.hasPrefix("phonon/") {
+            savedVoice = SpeechEngine.defaultVoice
             UserDefaults.standard.set(savedVoice, forKey: Keys.voice)
-            UserDefaults.standard.set(true, forKey: Keys.kokoroDefault)
         }
         let savedRate = UserDefaults.standard.double(forKey: Keys.rate)
         self.selectedVoice = savedVoice
@@ -94,6 +93,8 @@ final class AppModel: ObservableObject {
         // On unless she has turned it off.
         let preparesAhead = UserDefaults.standard.object(forKey: Keys.preparesAhead) as? Bool ?? true
         self.preparesAhead = preparesAhead
+        // On unless she has turned it off.
+        self.keepsScreenOn = UserDefaults.standard.object(forKey: Keys.keepsScreenOn) as? Bool ?? true
 
         // didSet does not run for assignments inside init, so push the saved
         // settings into the player by hand.
@@ -136,8 +137,7 @@ final class AppModel: ObservableObject {
                     AppModel.shared.updateLoadProgress(fraction, message)
                 }
             }
-            // An expressive voice chosen before, on a device without them
-            // (or a voice that no longer exists), becomes the default.
+            // A voice that no longer exists becomes the default.
             if !voices.contains(where: { $0.id == selectedVoice }) {
                 selectedVoice = SpeechEngine.defaultVoice
             }
@@ -152,30 +152,6 @@ final class AppModel: ObservableObject {
         // Late progress callbacks must not overwrite "ready".
         guard case .loading = voiceState else { return }
         voiceState = .loading(progress: fraction, message: message)
-    }
-
-    var hasExpressiveVoices: Bool {
-        voices.contains { $0.expressive }
-    }
-
-    /// Downloads Phonon's expressive voices (about 70 MB) and adds them to
-    /// the voice picker.
-    func downloadExpressiveVoices() async {
-        guard voiceState == .ready, expressiveDownloadProgress == nil, !hasExpressiveVoices else { return }
-        expressiveDownloadProgress = 0
-        expressiveDownloadError = nil
-        do {
-            voices = try await engine.addExpressiveVoices { fraction, _ in
-                Task { @MainActor in
-                    if AppModel.shared.expressiveDownloadProgress != nil {
-                        AppModel.shared.expressiveDownloadProgress = fraction
-                    }
-                }
-            }
-        } catch {
-            expressiveDownloadError = error.localizedDescription
-        }
-        expressiveDownloadProgress = nil
     }
 
     // MARK: - Preparing ahead
