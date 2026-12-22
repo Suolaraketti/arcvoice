@@ -157,7 +157,8 @@ enum NaturalVoice {
     static var canWorkOffScreen: Bool {
         (engine == .neural ? !isBlockedOffScreen : NaturalVoiceModel.libraryStarted)
             && (processorSpeed ?? 1) >= slowestUsefulProcessorSpeed
-            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            // Rosewater keeps up in Low Power Mode; the processor does not.
+            && (engine == .neural || !ProcessInfo.processInfo.isLowPowerModeEnabled)
     }
 
     /// Seconds of speech made per second on this device, once measured.

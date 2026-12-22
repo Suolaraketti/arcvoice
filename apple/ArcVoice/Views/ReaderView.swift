@@ -741,25 +741,51 @@ private struct SettingsMenu: View {
 /// the natural voice is already back.
 private struct StandInNotice: View {
     @EnvironmentObject private var model: AppModel
-    @State private var showing = false
+    @State private var showing: ReaderPlayer.StandInReason?
+
+    private func title(_ reason: ReaderPlayer.StandInReason) -> String {
+        switch reason {
+        case .offScreen: return "Juniper read for a while"
+        case .gettingReady: return "Getting \(NaturalVoice.name) ready"
+        case .gaveUp: return "\(NaturalVoice.nameAtStart) couldn't start"
+        }
+    }
+
+    private func text(_ reason: ReaderPlayer.StandInReason) -> String {
+        switch reason {
+        case .offScreen:
+            return NaturalVoice.engine == .neural
+                ? "With the phone locked, \(NaturalVoice.name) could not go on, so Juniper read instead of stopping the book."
+                : "With the phone locked, the natural voice could not keep up, and what it had saved ran out. Rather than stop the book, it carried on in Juniper. Leave ArcVoice open on the charger to save a whole book ahead."
+        case .gettingReady:
+            return "This can take a couple of minutes after an update. Juniper reads until then, and \(NaturalVoice.name) takes over by itself. Keep ArcVoice open if you can."
+        case .gaveUp:
+            return "Something went wrong while getting it ready on this phone. Juniper is reading, and your place is safe."
+        }
+    }
 
     var body: some View {
         Group {
-            if showing {
+            if let showing {
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "waveform.badge.exclamationmark")
+                    Image(systemName: showing == .gettingReady ? "hourglass" : "waveform.badge.exclamationmark")
                         .foregroundStyle(Theme.berry)
                         .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Read in the default voice for a while")
+                        Text(title(showing))
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Theme.ink)
-                        Text(
-                            "With the phone locked, \(NaturalVoice.name) could not keep up, and what it had saved ran out. Rather than stop the book, it carried on in Juniper. Leave ArcVoice open on the charger to save a whole book ahead."
-                        )
-                        .font(.caption)
-                        .foregroundStyle(Theme.inkSoft)
-                        .fixedSize(horizontal: false, vertical: true)
+                        Text(text(showing))
+                            .font(.caption)
+                            .foregroundStyle(Theme.inkSoft)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if showing == .gaveUp {
+                            Button("Try again") { model.retryNaturalVoice() }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.berry)
+                                .buttonStyle(.plain)
+                                .padding(.top, 2)
+                        }
                     }
                     Spacer(minLength: 0)
                     Button {

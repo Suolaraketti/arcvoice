@@ -1,5 +1,6 @@
 import ArcVoiceCore
 import Foundation
+import os
 
 enum SpeechEngineError: LocalizedError {
     case notLoaded
@@ -10,6 +11,9 @@ enum SpeechEngineError: LocalizedError {
     /// Saving off screen was cut short: the app is back on screen, or she
     /// moved elsewhere in the book. Nothing is wrong; try again.
     case interrupted
+    /// The Neural Engine voice is still being prepared, or, if it gave up,
+    /// could not be. Another voice reads meanwhile.
+    case notReady(gaveUp: Bool)
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +22,8 @@ enum SpeechEngineError: LocalizedError {
         case .engine(let detail): return detail
         case .needsScreen: return "The natural voice can only make new audio while ArcVoice is on screen."
         case .interrupted: return "The natural voice was interrupted."
+        case .notReady(let gaveUp):
+            return gaveUp ? "\(NaturalVoice.nameAtStart) could not be started." : "\(NaturalVoice.nameAtStart) is still getting ready."
         }
     }
 }
@@ -35,6 +41,8 @@ enum SpeechEngineError: LocalizedError {
 /// An actor because the engine is not thread safe and each render blocks for
 /// a moment; this keeps every call in a single queue, off the main thread.
 actor SpeechEngine {
+
+    private let log = Logger(subsystem: "com.kaczmarowski.arcvoice", category: "voice")
 
     /// The engine always produces 24 kHz mono audio.
     static let sampleRate: Double = 24_000
@@ -57,6 +65,20 @@ actor SpeechEngine {
     /// Its Neural Engine version, on devices that use that one.
     private var neural: NeuralVoiceModel?
     private var neuralLoading: Task<NeuralVoiceModel, Error>?
+    private var neuralLoadBegan = ContinuousClock.now
+    /// Failed starts since the app opened. Each one can take a minute and
+    /// write hundreds of megabytes, so after `neuralTries` it stops. If it
+    /// gave up last time too, one try is enough to find out.
+    private var neuralFailures = UserDefaults.standard.bool(forKey: SpeechEngine.gaveUpKey) ? 1 : 0
+    private static let neuralTries = 2
+    private static let gaveUpKey = "rosewaterGaveUp"
+    /// A normal start takes a few seconds, which is worth waiting for. The
+    /// first one in each version of the app is known to be slow.
+    private static let startedInKey = "rosewaterStartedIn"
+    private static let thisBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    private var neuralPatience: Duration {
+        UserDefaults.standard.string(forKey: Self.startedInKey) == Self.thisBuild ? .seconds(6) : .seconds(1)
+    }
 
     deinit {
         if let engine { arcvoice_engine_close(engine) }
@@ -187,23 +209,80 @@ actor SpeechEngine {
     /// is already saved, must not wait for that.
     private func neuralModel() async throws -> NeuralVoiceModel {
         if let neural { return neural }
+        if neuralLoading == nil { neuralLoadBegan = .now }
         let loading = neuralLoading ?? Task.detached(priority: .userInitiated) {
+            #if DEBUG
+            // For testing: -RosewaterLoadDelay 20 -RosewaterLoadFails YES
+            Thread.sleep(forTimeInterval: UserDefaults.standard.double(forKey: "RosewaterLoadDelay"))
+            if UserDefaults.standard.bool(forKey: "RosewaterLoadFails") { throw NeuralVoiceError.damaged("test") }
+            #endif
             let model = try NeuralVoiceModel(directory: NaturalVoice.directory())
             // The first sentence also reads the opening of the prompt.
             _ = try model.speak("Ready.", male: false)
+            // If the system could not prepare the model for the Neural
+            // Engine, it may run it on the processor without a word, many
+            // times slower. That is no start at all.
+            _ = try model.speak("She looked up from the letter.", male: false)
+            let step = (model.timing.language + model.timing.depth) / Double(max(model.timing.steps, 1))
+            guard step < (ProcessInfo.processInfo.isLowPowerModeEnabled ? 0.25 : 0.12) else {
+                throw SpeechEngineError.engine("\(NaturalVoice.nameAtStart) started, but far too slowly.")
+            }
             return model
         }
         neuralLoading = loading
-        defer { if neuralLoading == loading { neuralLoading = nil } }
-        let model = try await loading.value
-        // Released while it was loading: used this once, then let go.
-        if neuralLoading == loading { neural = model }
-        return neural ?? model
+        do {
+            let model = try await loading.value
+            // Of everyone waiting, the first one here settles it.
+            if neuralLoading == loading {
+                neuralLoading = nil
+                neural = model
+                neuralFailures = 0
+                UserDefaults.standard.removeObject(forKey: Self.gaveUpKey)
+                UserDefaults.standard.set(Self.thisBuild, forKey: Self.startedInKey)
+            }
+            return neural ?? model
+        } catch {
+            if neuralLoading == loading {
+                neuralLoading = nil
+                neuralFailed(error)
+            }
+            throw error
+        }
+    }
+
+    private func neuralFailed(_ error: Error) {
+        neuralFailures += 1
+        log.error("natural voice did not start (\(self.neuralFailures)): \(String(describing: error))")
+        if neuralFailures >= Self.neuralTries { UserDefaults.standard.set(true, forKey: Self.gaveUpKey) }
+    }
+
+    /// The model for reading aloud now. Waits a few seconds for a normal
+    /// start; the first one after an install or an update takes a minute or
+    /// more, and the book must not wait for that.
+    private func neuralModelSoon() async throws -> NeuralVoiceModel {
+        if let neural { return neural }
+        if neuralLoading == nil {
+            guard neuralFailures < Self.neuralTries else { throw SpeechEngineError.notReady(gaveUp: true) }
+            Task { _ = try? await neuralModel() }
+            await Task.yield()
+        }
+        while neural == nil, neuralLoadBegan.duration(to: .now) < neuralPatience {
+            try await Task.sleep(for: .milliseconds(100))
+            if neuralLoading == nil, neural == nil { break }
+        }
+        guard let neural else { throw SpeechEngineError.notReady(gaveUp: neuralFailures >= Self.neuralTries) }
+        return neural
+    }
+
+    /// She asked for another try.
+    func retryNaturalVoice() async {
+        neuralFailures = min(neuralFailures, Self.neuralTries - 1)
+        await warmUpNaturalVoice()
     }
 
     /// Gets the natural voice ready before it is needed.
     func warmUpNaturalVoice() async {
-        guard NaturalVoice.engine == .neural, NaturalVoice.isUsable else { return }
+        guard NaturalVoice.engine == .neural, NaturalVoice.isUsable, neuralFailures < Self.neuralTries else { return }
         _ = try? await neuralModel()
     }
 
@@ -239,8 +318,8 @@ actor SpeechEngine {
             if offScreen, !NaturalVoice.canWorkOffScreen || !(forLater || NaturalVoice.keepsUpOffScreen(at: speed)) {
                 throw SpeechEngineError.needsScreen
             }
+            let model = try await neuralModelSoon()
             do {
-                let model = try await neuralModel()
                 started = .now
                 let next = upcoming.flatMap(NaturalVoice.parts)
                 samples = []
@@ -264,6 +343,12 @@ actor SpeechEngine {
                 // No longer shown to work there, so audio is saved ahead.
                 NaturalVoice.processorSpeed = nil
                 throw SpeechEngineError.needsScreen
+            } catch {
+                // It broke down in the open. Start it again, a limited
+                // number of times, while another voice reads.
+                neural = nil
+                neuralFailed(error)
+                throw SpeechEngineError.notReady(gaveUp: neuralFailures >= Self.neuralTries)
             }
         } else {
             let natural = try naturalModel(mayUseProcessor: forLater)
@@ -306,6 +391,15 @@ actor SpeechEngine {
         natural = nil
         neural = nil
         neuralLoading = nil
+    }
+
+    /// iOS is short of memory. The graphics version is large and goes. The
+    /// Neural Engine version is small, and starting it costs far more memory
+    /// than keeping it, so it stays while she listens, and a start that is
+    /// under way is never thrown away to begin again.
+    func memoryIsShort(isPlaying: Bool) {
+        natural = nil
+        if !isPlaying { neural = nil }
     }
 
     /// Downloads the natural voice's files. Safe to call again after a

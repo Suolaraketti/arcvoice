@@ -135,7 +135,9 @@ final class AppModel: ObservableObject {
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
         ) { [engine] _ in
-            Task { await engine.releaseNaturalVoice() }
+            Task { @MainActor in
+                await engine.memoryIsShort(isPlaying: AppModel.shared.player.state == .playing)
+            }
         }
         #endif
         // Audio prepared for books that are gone, or untouched for weeks.
@@ -251,6 +253,12 @@ final class AppModel: ObservableObject {
         } catch {
             naturalVoice = .failed(error.localizedDescription)
         }
+    }
+
+    /// Starts the natural voice again after it gave up.
+    func retryNaturalVoice() {
+        player.dismissStandInNotice()
+        Task { [engine] in await engine.retryNaturalVoice() }
     }
 
     /// Deletes the natural voice's files and goes back to the default voice.

@@ -44,6 +44,58 @@ enum VoiceTest {
             + model.voices.prefix(3).map(\.label).joined(separator: " / "))
     }
 
+    /// `-bookTest <seconds>` reads a made-up book through the real player,
+    /// muted, at 1.75x, and writes down who is reading and every gap.
+    static var bookSeconds: Double? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "-bookTest") else { return nil }
+        return arguments.dropFirst(at + 1).first.flatMap(Double.init) ?? 60
+    }
+
+    @MainActor static func startBook() async {
+        let file = URL.documentsDirectory.appendingPathComponent("voice-test.txt")
+        let zero = Date()
+        var text = ""
+        func say(_ line: String) {
+            text += String(format: "[%6.1f] ", Date().timeIntervalSince(zero)) + line + "\n"
+            try? Data(text.utf8).write(to: file)
+        }
+        say("starting")
+        watchScreen()
+        let model = AppModel.shared
+        let player = model.player
+        player.onPositionChanged = nil
+        for child in Mirror(reflecting: player).children {
+            if let engine = child.value as? AVAudioEngine { engine.mainMixerNode.outputVolume = 0 }
+        }
+        await model.prepareVoice()
+        player.voice = NaturalVoice.voices[0].id
+        player.rate = 1.75
+        let talk = ["\"You came back.\"", "She folded her arms.", "\"I did.\"", "\"Why?\"", "He looked away, out over the wet lawn, and took his time about it.", "\"You know why.\""]
+        let pages = (0..<400).map { n in n % 2 == 0 ? lines[(n / 2) % lines.count] : talk[(n / 2) % talk.count] }
+        let book = Book(
+            id: UUID(), title: "Voice test", bookKey: "test", pageCount: 40, sentenceCount: pages.count, addedAt: Date(),
+            lastOpenedAt: nil, sentenceIndex: 0)
+        player.open(book: book, sentences: pages, paragraphEnds: [], chapters: [], startIndex: 0)
+        player.play()
+        say("play pressed, usable \(NaturalVoice.isUsable)")
+        var last = "", waiting = 0.0, longest = 0.0, total = 0.0
+        while Date().timeIntervalSince(zero) < bookSeconds ?? 60 {
+            let began = Date()
+            try? await Task.sleep(for: .milliseconds(200))
+            let step = Date().timeIntervalSince(began)
+            if player.isBuffering { waiting += step; total += step; longest = max(longest, waiting) } else { waiting = 0 }
+            let now = "\(state.text), \(player.readingInStandInVoice ? "JUNIPER" : "Rosewater"), notice \(player.standInNotice.map { "\($0)" } ?? "none"), \(player.state)"
+            if now != last || Int(Date().timeIntervalSince(zero) * 5) % 75 == 0 {
+                say("sentence \(player.currentIndex): \(now), silent so far \(String(format: "%.1f", total)) s")
+            }
+            last = now
+        }
+        say(String(format: "END sentence %d, silent %.1f s in all, longest %.1f s, locked speed %.1f, %@", player.currentIndex, total, longest, NaturalVoice.processorSpeed ?? 0, memory()))
+        player.pause()
+        try? FileManager.default.removeItem(at: PreparedAudio.root.appendingPathComponent(book.id.uuidString))
+    }
+
     private static let lines = [
         "She looked up from the letter, and for a moment neither of them said a word.",
         "The rain had stopped by the time they reached the old house at the end of the lane.",
@@ -69,14 +121,18 @@ enum VoiceTest {
     private static let state = State()
     private static var player: AVAudioPlayer?
 
-    @MainActor static func start() {
-        guard let seconds else { return }
+    @MainActor static func watchScreen() {
         UIDevice.current.isBatteryMonitoringEnabled = true
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in state.set(background: true) }
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in state.set(background: false) }
         center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { _ in state.set(locked: true) }
         center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { _ in state.set(locked: false) }
+    }
+
+    @MainActor static func start() {
+        guard let seconds else { return }
+        watchScreen()
         Thread { run(for: seconds) }.start()
     }
 

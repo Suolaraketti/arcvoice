@@ -36,6 +36,7 @@ struct ArcVoiceApp: App {
                 // time she has picked a book.
                 .task {
                     #if DEBUG && os(iOS) && !targetEnvironment(simulator)
+                    if VoiceTest.bookSeconds != nil { return await VoiceTest.startBook() }
                     if VoiceTest.downloads { return await VoiceTest.startDownload() }
                     if VoiceTest.seconds != nil { return VoiceTest.start() }
                     #endif

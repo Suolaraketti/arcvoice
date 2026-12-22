@@ -190,9 +190,27 @@ final class ReaderPlayer: ObservableObject {
 
     /// Set when the stand-in voice takes over and kept until she has read
     /// why: by the time she opens the app, her voice is already back.
-    @Published private(set) var standInNotice = false
+    @Published private(set) var standInNotice: StandInReason?
 
-    func dismissStandInNotice() { standInNotice = false }
+    /// Why the default voice is reading instead of the natural one.
+    enum StandInReason {
+        /// The phone is locked, and nothing was saved for this part.
+        case offScreen
+        /// It is still starting, which takes a minute after an update.
+        case gettingReady
+        /// It would not start on this phone.
+        case gaveUp
+
+        init?(_ error: Error) {
+            switch error {
+            case SpeechEngineError.needsScreen: self = .offScreen
+            case SpeechEngineError.notReady(let gaveUp): self = gaveUp ? .gaveUp : .gettingReady
+            default: return nil
+            }
+        }
+    }
+
+    func dismissStandInNotice() { standInNotice = nil }
 
     /// The app came back to the screen: the natural voice can work again.
     func appReturnedToScreen() {
@@ -220,7 +238,7 @@ final class ReaderPlayer: ObservableObject {
             // Throw away audio already rendered in the old voice.
             rendered.removeAll()
             readingInStandInVoice = false
-            standInNotice = false
+            standInNotice = nil
             refreshPrepared()
             guard book != nil else { return }
             seek(to: currentIndex)
@@ -605,8 +623,14 @@ final class ReaderPlayer: ObservableObject {
             // The app left the screen. While the book plays, the pump starts
             // again with the next buffer and goes on without the screen.
             return .done
+        } catch SpeechEngineError.notReady {
+            return .done
         } catch SpeechEngineError.interrupted {
             return pumpGeneration == generation && !Task.isCancelled ? nil : .done
+        } catch where NaturalVoice.isNatural(voice) {
+            // Never save a gap in her voice: read live, another voice fills it.
+            log.error("could not save \(index): \(String(describing: error))")
+            return .done
         } catch {
             // The same beat of silence it gets when read live.
             samples = [Float](repeating: 0, count: Int(SpeechEngine.sampleRate * 0.3))
@@ -712,18 +736,25 @@ final class ReaderPlayer: ObservableObject {
                         samples = try await engine.synthesize(
                             piece.text, voice: voiceName, speed: speed, after: piece.after,
                             upcoming: pieces[(number + 1)...].map(\.text) + comingUp(after: index))
-                        if readingInStandInVoice, pumpGeneration == generation { readingInStandInVoice = false }
-                    } catch SpeechEngineError.needsScreen {
-                        // Her voice cannot work off screen and nothing is
-                        // saved for this sentence. The story goes on in the
-                        // default voice, and is not kept as if it were hers.
+                        if readingInStandInVoice, pumpGeneration == generation {
+                            readingInStandInVoice = false
+                            if standInNotice == .gettingReady { standInNotice = nil }
+                        }
+                    } catch SpeechEngineError.notLoaded {
+                        throw SpeechEngineError.notLoaded
+                    } catch where NaturalVoice.isNatural(voiceName) && pumpGeneration == generation && !Task.isCancelled {
+                        // Her voice cannot read this now. The story goes on
+                        // in the default voice, never in silence, and is not
+                        // kept as if it were hers.
                         samples = try await engine.synthesize(
                             piece.text, voice: SpeechEngine.defaultVoice, speed: speed, after: piece.after)
                         whole = nil
-                        if !readingInStandInVoice, pumpGeneration == generation {
+                        if pumpGeneration == generation, let reason = StandInReason(error) {
+                            if !readingInStandInVoice || (reason == .gaveUp && standInNotice == .gettingReady) {
+                                standInNotice = reason
+                                log.info("reading on in the default voice from sentence \(index): \(String(describing: error))")
+                            }
                             readingInStandInVoice = true
-                            standInNotice = true
-                            log.info("natural voice ran out off screen at sentence \(index); reading on in the default voice")
                         }
                     }
                 } catch SpeechEngineError.notLoaded {
@@ -964,7 +995,7 @@ final class ReaderPlayer: ObservableObject {
         let page = "Page \(currentPage) of \(pagination.pageCount)"
         var detail = currentChapter.map { "\($0.title) \u{00B7} \(page)" } ?? page
         // Locked is where the stand-in voice happens, so say it there too.
-        if readingInStandInVoice { detail = "Default voice for now \u{00B7} open ArcVoice for the natural voice \u{00B7} " + detail }
+        if readingInStandInVoice { detail = "Juniper is reading for now \u{00B7} " + detail }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: book.title,
             MPMediaItemPropertyArtist: detail,
