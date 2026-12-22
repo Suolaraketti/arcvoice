@@ -37,3 +37,12 @@ Data files in `desktop/crates/core/assets/`:
 
 espeak-ng, the usual fallback phonemizer for Kokoro, is GPL-3.0 and is
 deliberately not used anywhere in this project.
+
+The natural voice is LFM3-Audio-2B by Liquid AI, under the LFM Open License
+v1.0 (free below 10 million US dollars of annual revenue). The app downloads
+it and does not contain it. Its Neural Engine version is FluidInference's
+Core ML conversion (`lfm3-audio-2b-coreml`), under the same license.
+`apple/ArcVoice/Services/NeuralVoice.swift` is partly adapted from
+[FluidAudio](https://github.com/FluidInference/FluidAudio), copyright
+FluidInference, Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0), and has been changed.

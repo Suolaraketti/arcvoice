@@ -41,6 +41,7 @@ struct LibraryView: View {
                 .safeAreaInset(edge: .bottom) {
                     VStack(spacing: 8) {
                         VoiceStatusBanner()
+                        NaturalVoiceCard()
                         NowReadingBar()
                     }
                     .padding(.horizontal)
@@ -453,6 +454,84 @@ private struct VoiceStatusBanner: View {
         case .notLoaded, .ready:
             EmptyView()
         }
+    }
+}
+
+/// Offers the natural voice on devices that can run it, and follows its
+/// download and the speed test that decides whether it is used here.
+private struct NaturalVoiceCard: View {
+    @EnvironmentObject private var model: AppModel
+    @AppStorage("naturalVoiceOfferClosed") private var offerClosed = false
+    /// The result is shown once, until she closes it.
+    @AppStorage("naturalVoiceResultSeen") private var resultSeen = false
+
+    var body: some View {
+        switch model.naturalVoice {
+        case .offered where !offerClosed && model.voiceState == .ready:
+            card(
+                title: "A more natural voice is available",
+                text: "The most lifelike voice ArcVoice has. It is a \(NaturalVoice.downloadSize) download, best on Wi-Fi with ArcVoice left open, and it is tested on this device before it is used. Juniper and the other voices stay."
+            ) {
+                Button("Download") { Task { await model.getNaturalVoice() } }
+                    .buttonStyle(BerryPillStyle())
+                Button("Not now") { offerClosed = true }
+                    .font(.footnote)
+                    .foregroundStyle(Theme.inkSoft)
+            }
+        case .downloading(let progress):
+            card(title: "Downloading the natural voice", text: "Keep ArcVoice open until it finishes.") {
+                ProgressView(value: min(1, max(0, progress)))
+                    .tint(Theme.berry)
+            }
+        case .measuring:
+            card(title: "Testing the natural voice on this device", text: "This takes under a minute. Keep ArcVoice open.") {
+                ProgressView()
+            }
+        case .ready(let speed) where !resultSeen:
+            card(
+                title: "The natural voice is ready",
+                text: "It makes \(Self.times(speed)) as much speech as it speaks on this device. It only makes new audio while ArcVoice is open on screen, and saves ahead as it goes. If the saved audio runs out while ArcVoice is off screen, the book carries on in Juniper. Change voices from the reader's settings."
+            ) {
+                Button("OK") { resultSeen = true }
+                    .buttonStyle(BerryPillStyle())
+            }
+        case .tooSlow(let speed) where !resultSeen:
+            card(
+                title: "The natural voice is too slow on this device",
+                text: "It made only \(Self.times(speed)) as much speech as it speaks here, which is not enough to read without stuttering. ArcVoice stays on the voice you had. You can remove the download from the reader's settings."
+            ) {
+                Button("OK") { resultSeen = true }
+                    .buttonStyle(BerryPillStyle())
+            }
+        case .failed(let reason):
+            card(title: "The natural voice couldn't be set up", text: reason) {
+                Button("Try again") { Task { await model.getNaturalVoice() } }
+                    .font(.footnote)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    /// "2.4 times".
+    private static func times(_ speed: Double) -> String {
+        String(format: "%.1f times", speed)
+    }
+
+    private func card(title: String, text: String, @ViewBuilder actions: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(Theme.inkSoft)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 16) { actions() }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .card(radius: Theme.controlRadius + 4)
     }
 }
 

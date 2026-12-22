@@ -5,12 +5,19 @@ enum SpeechEngineError: LocalizedError {
     case notLoaded
     case download(String)
     case engine(String)
+    /// The natural voice can only make audio while the app is on screen.
+    case needsScreen
+    /// Saving off screen was cut short: the app is back on screen, or she
+    /// moved elsewhere in the book. Nothing is wrong; try again.
+    case interrupted
 
     var errorDescription: String? {
         switch self {
         case .notLoaded: return "The voice is not loaded yet."
         case .download(let detail): return "The voice could not be downloaded. \(detail)"
         case .engine(let detail): return detail
+        case .needsScreen: return "The natural voice can only make new audio while ArcVoice is on screen."
+        case .interrupted: return "The natural voice was interrupted."
         }
     }
 }
@@ -38,10 +45,18 @@ actor SpeechEngine {
         let id: String
         /// "Harper (US, female)".
         let label: String
+
+        /// One of the natural (LFM3) voices, with their own rules: see `NaturalVoice`.
+        var isNatural: Bool { NaturalVoice.isNatural(id) }
     }
 
     private var engine: OpaquePointer?
     private var voices: [Voice] = []
+    /// The natural voice, loaded the first time one of its voices speaks.
+    private var natural: NaturalVoiceModel?
+    /// Its Neural Engine version, on devices that use that one.
+    private var neural: NeuralVoiceModel?
+    private var neuralLoading: Task<NeuralVoiceModel, Error>?
 
     deinit {
         if let engine { arcvoice_engine_close(engine) }
@@ -90,11 +105,12 @@ actor SpeechEngine {
         }
         engine = opened
         voices = readVoices()
+        if NaturalVoice.isUsable { voices = NaturalVoice.voices + voices }
         // Kokoro's files (about 350 MB) are no longer used. Only once the
         // voices that replace it are loaded, give that space back.
         if !voices.isEmpty { Self.removeKokoroFiles() }
         // The first render is slower than the rest. Take that hit now.
-        _ = try? synthesize("Ready.", voice: Self.defaultVoice, speed: 1, after: .sentence)
+        _ = try? await synthesize("Ready.", voice: Self.defaultVoice, speed: 1, after: .sentence)
         return voices
     }
 
@@ -134,8 +150,18 @@ actor SpeechEngine {
 
     /// Renders text at 24 kHz, ready to play: the speech, then the pause that
     /// belongs after it. An unknown voice falls back to the default.
-    func synthesize(_ text: String, voice: String, speed: Float, after: After) throws -> [Float] {
+    ///
+    /// A natural voice throws `needsScreen` when the app is not on screen;
+    /// the caller decides what to read with instead. With `forLater`, it
+    /// works off screen too, on the processor and slower than it speaks:
+    /// for audio to save, not for a listener who is waiting.
+    func synthesize(
+        _ text: String, voice: String, speed: Float, after: After, forLater: Bool = false
+    ) async throws -> [Float] {
         guard let engine else { throw SpeechEngineError.notLoaded }
+        if NaturalVoice.isNatural(voice), voices.contains(where: { $0.id == voice }) {
+            return try await speakNaturally(text, voice: voice, speed: speed, after: after, forLater: forLater)
+        }
         let chosen = voices.contains { $0.id == voice } ? voice : Self.defaultVoice
         var samples: UnsafeMutablePointer<Float>?
         var count = 0
@@ -147,6 +173,161 @@ actor SpeechEngine {
         }
         defer { arcvoice_samples_free(samples, count) }
         return Array(UnsafeBufferPointer(start: samples, count: count))
+    }
+
+    // MARK: - The natural voice
+
+    /// Loads the Neural Engine version away from this actor. The first time
+    /// after an install or an update, the system prepares the model for this
+    /// device, which takes half a minute; the other voices, and audio that
+    /// is already saved, must not wait for that.
+    private func neuralModel() async throws -> NeuralVoiceModel {
+        if let neural { return neural }
+        let loading = neuralLoading ?? Task.detached(priority: .userInitiated) {
+            let model = try NeuralVoiceModel(directory: NaturalVoice.directory())
+            // The first sentence also reads the opening of the prompt.
+            _ = try model.speak("Ready.", male: false)
+            return model
+        }
+        neuralLoading = loading
+        defer { if neuralLoading == loading { neuralLoading = nil } }
+        let model = try await loading.value
+        // Released while it was loading: used this once, then let go.
+        if neuralLoading == loading { neural = model }
+        return neural ?? model
+    }
+
+    /// Gets the natural voice ready before it is needed.
+    func warmUpNaturalVoice() async {
+        guard NaturalVoice.engine == .neural, NaturalVoice.isUsable else { return }
+        _ = try? await neuralModel()
+    }
+
+    /// The graphics version for where the app is now: on the graphics chip on
+    /// screen, on the processor off it. Only one is ever in memory.
+    private func naturalModel(mayUseProcessor: Bool) throws -> NaturalVoiceModel {
+        let onScreen = ScreenGate.shared.isOnScreen
+        guard onScreen || mayUseProcessor else { throw SpeechEngineError.needsScreen }
+        if let natural, natural.onProcessor != onScreen { return natural }
+        natural = nil
+        if onScreen {
+            natural = try ScreenGate.shared.whileOnScreen { try NaturalVoiceModel(directory: NaturalVoice.directory()) }
+        } else {
+            natural = try NaturalVoiceModel(directory: NaturalVoice.directory(), onProcessor: true)
+        }
+        guard let natural else { throw SpeechEngineError.needsScreen }
+        return natural
+    }
+
+    private func speakNaturally(
+        _ text: String, voice: String, speed: Float, after: After, forLater: Bool
+    ) async throws -> [Float] {
+        let male = voice.hasSuffix("/male")
+        let started: ContinuousClock.Instant
+        let offScreen: Bool
+        var samples: [Float]
+        if NaturalVoice.engine == .neural {
+            offScreen = !ScreenGate.shared.isOnScreen
+            if offScreen, !NaturalVoice.canWorkOffScreen || !(forLater || NaturalVoice.keepsUpOffScreen(at: speed)) {
+                throw SpeechEngineError.needsScreen
+            }
+            do {
+                let model = try await neuralModel()
+                started = .now
+                samples = try model.speak(text, male: male, keepGoing: { !Task.isCancelled })
+            } catch NeuralVoiceError.stopped {
+                throw SpeechEngineError.interrupted
+            } catch NeuralVoiceError.tooLong {
+                throw NeuralVoiceError.tooLong
+            } catch where !ScreenGate.shared.isOnScreen {
+                // iOS took the Neural Engine away. The default voice reads
+                // on, and hers is tried again when the app is back.
+                neural = nil
+                NaturalVoice.isBlockedOffScreen = true
+                throw SpeechEngineError.needsScreen
+            }
+        } else {
+            let natural = try naturalModel(mayUseProcessor: forLater)
+            offScreen = natural.onProcessor
+            started = .now
+            samples = try natural.speak(text, male: male)
+        }
+        if offScreen {
+            // How fast this device manages off screen, to know if it is worth it.
+            let took = started.duration(to: .now) / .seconds(1)
+            let now = Double(samples.count) / Self.sampleRate / max(took, 0.001)
+            // Short sentences are slower for their length, so they count less.
+            let weight = min(0.3, Double(samples.count) / Self.sampleRate / 30)
+            let before = NaturalVoice.processorSpeed
+                ?? (NaturalVoice.engine == .neural ? NaturalVoice.measuredSpeed : nil) ?? now
+            NaturalVoice.processorSpeed = before * (1 - weight) + now * weight
+        }
+        samples = TimeStretch.apply(samples, rate: speed)
+        // The classic voices get their pauses from the engine. Here they
+        // are added by hand, shorter when she listens faster.
+        let pause: Double
+        switch after {
+        case .sentence: pause = 0.3
+        case .paragraph: pause = 0.65
+        case .clause: pause = 0.08
+        }
+        samples.append(contentsOf: [Float](repeating: 0, count: Int(Self.sampleRate * pause / Double(max(speed, 0.5)))))
+        return samples
+    }
+
+    /// Frees the natural voice's memory (about 0.7 GB). It loads again the
+    /// next time it is needed.
+    func releaseNaturalVoice() {
+        natural = nil
+        neural = nil
+        neuralLoading = nil
+    }
+
+    /// Downloads the natural voice's files. Safe to call again after a
+    /// failure: finished files are kept.
+    func downloadNaturalVoice(progress: @escaping @Sendable (Double, String) -> Void) async throws {
+        let files = NaturalVoice.files.map { RemoteFile(path: $0.name, url: $0.url, bytes: $0.bytes) }
+        try await Self.download(files, into: NaturalVoice.directory(), progress: progress)
+    }
+
+    /// How many seconds of speech the natural voice makes per second on this
+    /// device, measured on a few sentences. The first one is not counted:
+    /// it carries the one-off cost of loading the model.
+    func measureNaturalVoice() async throws -> Double {
+        guard engine != nil else { throw SpeechEngineError.notLoaded }
+        let speak: (String) throws -> [Float]
+        if NaturalVoice.engine == .neural {
+            let model = try await neuralModel()
+            speak = { try model.speak($0, male: false) }
+        } else {
+            let model = try naturalModel(mayUseProcessor: false)
+            speak = { try model.speak($0, male: false) }
+        }
+        _ = try speak("Ready.")
+        let lines = [
+            "She looked up from the letter, and for a moment neither of them said a word.",
+            "The rain had stopped by the time they reached the old house at the end of the lane.",
+        ]
+        var audio = 0.0
+        let started = ContinuousClock.now
+        for line in lines {
+            audio += Double(try speak(line).count) / Self.sampleRate
+        }
+        let took = started.duration(to: .now)
+        let seconds = Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
+        return seconds > 0 ? audio / seconds : 0
+    }
+
+    /// Puts the natural voices in the list if they are downloaded and fast
+    /// enough here, or takes them out. Returns the new list.
+    func refreshNaturalVoices() -> [Voice] {
+        voices.removeAll { $0.isNatural }
+        if NaturalVoice.isUsable {
+            voices = NaturalVoice.voices + voices
+        } else {
+            releaseNaturalVoice()
+        }
+        return voices
     }
 
     /// Copies a string from the engine and frees the original.

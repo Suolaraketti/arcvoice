@@ -78,10 +78,33 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: false
+        # The Neural Engine with the phone locked, for the natural voice.
+        CODE_SIGN_ENTITLEMENTS: ArcVoice.entitlements
         # The voice engine (apple/build-core.sh) and what it links against.
         OTHER_LDFLAGS: "-lc++ -liconv -framework CoreML -framework Security -framework Accelerate"
         # ONNX Runtime's simulator build is for Apple Silicon Macs only.
         EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+        OTHER_LDFLAGS[sdk=iphoneos*]: "-lc++ -liconv -framework CoreML -framework Security -framework Accelerate -framework llama"
+        FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]: "$(inherited) Frameworks $(PROJECT_DIR)/Frameworks/llama.xcframework/ios-arm64"
+    postBuildScripts:
+      # The natural voice's library (get-llama.sh). Linked by settings, not as
+      # a dependency, because it has no build for the iPhone simulator.
+      - name: Embed the natural voice library
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          case "$PLATFORM_NAME" in
+            iphoneos) SLICE=ios-arm64 ;;
+            macosx) SLICE=macos-arm64_x86_64 ;;
+            *) exit 0 ;;
+          esac
+          SRC="$PROJECT_DIR/Frameworks/llama.xcframework/$SLICE/llama.framework"
+          DST="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          mkdir -p "$DST"
+          rsync -a --delete --exclude Headers --exclude Modules "$SRC" "$DST/"
+          if [ -n "$EXPANDED_CODE_SIGN_IDENTITY" ] && [ "$CODE_SIGNING_ALLOWED" != "NO" ]; then
+            codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$DST/llama.framework"
+          fi
     dependencies:
       - framework: Frameworks/ArcVoiceCore.xcframework
         embed: false
@@ -156,9 +179,29 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: false
         ENABLE_HARDENED_RUNTIME: true
-        OTHER_LDFLAGS: "-lc++ -liconv -framework CoreML -framework Security -framework Accelerate"
+        OTHER_LDFLAGS: "-lc++ -liconv -framework CoreML -framework Security -framework Accelerate -framework llama"
+        FRAMEWORK_SEARCH_PATHS: "$(inherited) Frameworks $(PROJECT_DIR)/Frameworks/llama.xcframework/macos-arm64_x86_64"
         # ONNX Runtime ships for Apple Silicon Macs only.
         ARCHS: arm64
+    postBuildScripts:
+      # The natural voice's library (get-llama.sh). Linked by settings, not as
+      # a dependency, because it has no build for the iPhone simulator.
+      - name: Embed the natural voice library
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          case "$PLATFORM_NAME" in
+            iphoneos) SLICE=ios-arm64 ;;
+            macosx) SLICE=macos-arm64_x86_64 ;;
+            *) exit 0 ;;
+          esac
+          SRC="$PROJECT_DIR/Frameworks/llama.xcframework/$SLICE/llama.framework"
+          DST="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          mkdir -p "$DST"
+          rsync -a --delete --exclude Headers --exclude Modules "$SRC" "$DST/"
+          if [ -n "$EXPANDED_CODE_SIGN_IDENTITY" ] && [ "$CODE_SIGNING_ALLOWED" != "NO" ]; then
+            codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$DST/llama.framework"
+          fi
     dependencies:
       - framework: Frameworks/ArcVoiceCore.xcframework
         embed: false

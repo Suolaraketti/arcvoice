@@ -47,6 +47,23 @@ reaches every device at once.
   while paused, a sentence gone back to is not rendered twice, and the
   position is written every 20 seconds while reading on (at once on a pause
   or a jump).
+- The natural voice (LFM3-Audio), an optional download in two versions:
+  - Neural Engine (2.4 GB, iPhones with 8 GB of memory, tried first there).
+    Reads on live with the phone locked: 1.7 to 1.9x real time on an M3, no
+    graphics chip at all. On iOS 27 this needs the Background Inference
+    entitlement (`apple/ArcVoice.entitlements`), which must also be switched
+    on for the app's identifier in Apple's developer portal. Not yet measured
+    on an iPhone. See `Services/NeuralVoice.swift` and `tools/lfm3-ane`.
+  - Graphics chip (1.4 GB, Macs, and iPhones where the other is too slow).
+    About 3x real time on an M3, but iOS only allows it on screen. On battery
+    it saves an hour ahead, on the charger the whole book, and off screen it
+    keeps saving on the processor at about 0.65x (M3, two threads). Two
+    settings matter there: `use_extra_bufts = false` (the library's repacked
+    weights ran four times slower and took 1 GB more), and prompts in steps
+    under 32 tokens (above that Accelerate unpacks the word table, over
+    1 GB). See `Services/NaturalVoice.swift`.
+
+  If her voice cannot go on off screen, the default voice reads on.
 - Sleep timer: 15 to 60 minutes of listening, or the end of the chapter. It
   stops at the end of a sentence, and afterwards offers the way back to
   where it was set.

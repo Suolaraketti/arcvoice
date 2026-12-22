@@ -25,6 +25,23 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var voiceState: VoiceState = .notLoaded
     @Published private(set) var voices: [SpeechEngine.Voice] = []
+
+    /// Where this device stands with the natural voice (see `NaturalVoice`).
+    enum NaturalVoiceState: Equatable {
+        /// This device cannot run it, so it is never mentioned.
+        case unavailable
+        /// It can be downloaded.
+        case offered
+        case downloading(progress: Double)
+        /// Downloaded; being timed on this device.
+        case measuring
+        /// In the voice list. `speed` is seconds of speech made per second.
+        case ready(speed: Double)
+        /// Downloaded and timed, and too slow here to be worth using.
+        case tooSlow(speed: Double)
+        case failed(String)
+    }
+    @Published private(set) var naturalVoice: NaturalVoiceState = .unavailable
     @Published private(set) var isImporting = false
     @Published var importError: String?
     /// The book whose reader screen is showing. Setting it navigates.
@@ -83,7 +100,7 @@ final class AppModel: ObservableObject {
 
         var savedVoice = UserDefaults.standard.string(forKey: Keys.voice) ?? SpeechEngine.defaultVoice
         // Kokoro's voices are gone. Anyone who was on one moves to the default.
-        if !savedVoice.hasPrefix("phonon/") {
+        if !savedVoice.hasPrefix("phonon/"), !(NaturalVoice.isNatural(savedVoice) && NaturalVoice.isUsable) {
             savedVoice = SpeechEngine.defaultVoice
             UserDefaults.standard.set(savedVoice, forKey: Keys.voice)
         }
@@ -102,6 +119,25 @@ final class AppModel: ObservableObject {
         player.rate = Float(savedRate > 0 ? savedRate : 1.0)
         player.preparesAhead = preparesAhead
         watchPower()
+        if NaturalVoice.deviceCanRunIt {
+            if !NaturalVoice.isDownloaded {
+                naturalVoice = .offered
+            } else if let speed = NaturalVoice.measuredSpeed {
+                naturalVoice = speed >= NaturalVoice.slowestUsefulSpeed ? .ready(speed: speed) : .tooSlow(speed: speed)
+            } else {
+                naturalVoice = .offered
+            }
+        }
+        ScreenGate.shared.start { AppModel.shared.player.appReturnedToScreen() }
+        #if canImport(UIKit)
+        // The natural voice is the app's biggest use of memory by far. If
+        // iOS asks for memory back, it goes first and loads again when needed.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [engine] _ in
+            Task { await engine.releaseNaturalVoice() }
+        }
+        #endif
         // Audio prepared for books that are gone, or untouched for weeks.
         let kept = Set(library.books.map(\.id))
         Task.detached(priority: .background) { PreparedAudio.tidy(keeping: kept) }
@@ -143,9 +179,77 @@ final class AppModel: ObservableObject {
             }
             voiceState = .ready
             player.voiceDidLoad()
+            if NaturalVoice.isNatural(selectedVoice) {
+                Task { [engine] in await engine.warmUpNaturalVoice() }
+            }
         } catch {
             voiceState = .failed(error.localizedDescription)
         }
+    }
+
+    // MARK: - The natural voice
+
+    /// Downloads the natural voice, times it on this device, and if it is
+    /// fast enough adds it to the voices and switches to it.
+    func getNaturalVoice() async {
+        switch naturalVoice {
+        case .offered, .failed: break
+        default: return
+        }
+        await prepareVoice()
+        guard voiceState == .ready else {
+            naturalVoice = .failed("The voices are not ready yet. Try again in a moment.")
+            return
+        }
+        naturalVoice = .downloading(progress: 0)
+        do {
+            try await engine.downloadNaturalVoice { fraction, _ in
+                Task { @MainActor in
+                    if case .downloading = AppModel.shared.naturalVoice {
+                        AppModel.shared.naturalVoice = .downloading(progress: fraction)
+                    }
+                }
+            }
+            naturalVoice = .measuring
+            // The test must not fight the book for the voice engine.
+            let wasPlaying = player.state == .playing
+            if wasPlaying { player.pause() }
+            let speed = try await engine.measureNaturalVoice()
+            if NaturalVoice.engine == .neural, speed < NaturalVoice.slowestUsefulSpeed {
+                // Too slow on this phone's Neural Engine. Give the space
+                // back and set up the graphics version instead.
+                NaturalVoice.removeFiles()
+                NaturalVoice.engine = .graphics
+                await engine.releaseNaturalVoice()
+                if wasPlaying { player.play() }
+                naturalVoice = .offered
+                await getNaturalVoice()
+                return
+            }
+            NaturalVoice.measuredSpeed = speed
+            voices = await engine.refreshNaturalVoices()
+            if speed >= NaturalVoice.slowestUsefulSpeed {
+                naturalVoice = .ready(speed: speed)
+                selectedVoice = NaturalVoice.voices[0].id
+            } else {
+                naturalVoice = .tooSlow(speed: speed)
+            }
+            if wasPlaying { player.play() }
+        } catch SpeechEngineError.needsScreen {
+            naturalVoice = .failed("ArcVoice has to stay open while the voice is tested. Try again.")
+        } catch {
+            naturalVoice = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Deletes the natural voice's files and goes back to the default voice.
+    func removeNaturalVoice() async {
+        if NaturalVoice.isNatural(selectedVoice) { selectedVoice = SpeechEngine.defaultVoice }
+        NaturalVoice.removeFiles()
+        NaturalVoice.measuredSpeed = nil
+        NaturalVoice.processorSpeed = nil
+        voices = await engine.refreshNaturalVoices()
+        naturalVoice = NaturalVoice.deviceCanRunIt ? .offered : .unavailable
     }
 
     private func updateLoadProgress(_ fraction: Double, _ message: String) {

@@ -20,6 +20,13 @@ xcodebuild archive \
     -destination "generic/platform=iOS" -archivePath "$archive" \
     CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$build_number"
 
+# An unsigned archive carries no entitlements, and the export copies them from
+# the app's signature. Sign it for the moment with none but ours, or the
+# natural voice could not work with the phone locked.
+app="$archive/Products/Applications/ArcVoice.app"
+codesign --force --sign - "$app/Frameworks/llama.framework"
+codesign --force --sign - --entitlements ArcVoice.entitlements "$app"
+
 xcodebuild -exportArchive \
     -archivePath "$archive" -exportOptionsPlist ExportOptions.plist \
     -exportPath build/export -allowProvisioningUpdates

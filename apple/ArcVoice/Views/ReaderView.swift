@@ -38,6 +38,7 @@ struct ReaderView: View {
     var body: some View {
         VStack(spacing: 0) {
             ReaderPassage(bookmark: bookmark)
+            StandInNotice()
             ReaderControls(
                 showChapters: { contents = .chapters },
                 askForPage: {
@@ -109,8 +110,12 @@ struct ReaderView: View {
         // not dim and lock. Paused, finished or stopped by the sleep timer,
         // it locks after its usual time again.
         .onReceive(player.$state.map { $0 == .playing }.removeDuplicates()
-            .combineLatest(model.$keepsScreenOn.removeDuplicates())) { playing, wanted in
-            UIApplication.shared.isIdleTimerDisabled = playing && wanted
+            .combineLatest(model.$keepsScreenOn.removeDuplicates(), player.$isPreparing.removeDuplicates())) {
+                playing, wanted, saving in
+            // The natural voice can only save the book ahead while the app
+            // is on screen, so on the charger the screen stays on for it.
+            let savingNaturally = saving && NaturalVoice.isNatural(model.selectedVoice) && PowerSource.isPluggedIn
+            UIApplication.shared.isIdleTimerDisabled = (playing && wanted) || savingNaturally
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         #endif
@@ -659,11 +664,43 @@ private struct SettingsMenu: View {
         Menu {
             if !model.voices.isEmpty {
                 Picker("Voice", selection: $model.selectedVoice) {
-                    ForEach(model.voices, id: \.id) { voice in
-                        Text(voice.label).tag(voice.id)
+                    // The natural voices work differently, so they are
+                    // named apart from the rest.
+                    if model.voices.contains(where: \.isNatural) {
+                        Section(NaturalVoice.engine == .neural
+                            ? "Natural voices (LFM3)" : "Natural voices (LFM3) \u{00B7} fastest while ArcVoice is open") {
+                            ForEach(model.voices.filter(\.isNatural), id: \.id) { voice in
+                                Text(voice.label).tag(voice.id)
+                            }
+                        }
+                    }
+                    Section(model.voices.contains(where: \.isNatural) ? "Classic voices \u{00B7} work anywhere" : "Voices") {
+                        ForEach(model.voices.filter { !$0.isNatural }, id: \.id) { voice in
+                            Text(voice.label).tag(voice.id)
+                        }
                     }
                 }
                 .pickerStyle(.menu)
+            }
+            switch model.naturalVoice {
+            case .offered, .failed:
+                Button {
+                    Task { await model.getNaturalVoice() }
+                } label: {
+                    Label("Get the natural voice (\(NaturalVoice.downloadSize))", systemImage: "arrow.down.circle")
+                }
+            case .downloading(let progress):
+                Text("Downloading the natural voice: \(Int(progress * 100))%")
+            case .measuring:
+                Text("Testing the natural voice on this device")
+            case .ready, .tooSlow:
+                Button(role: .destructive) {
+                    Task { await model.removeNaturalVoice() }
+                } label: {
+                    Label("Remove the natural voice (frees \(NaturalVoice.downloadSize))", systemImage: "trash")
+                }
+            case .unavailable:
+                EmptyView()
             }
 
             // Rendering the voice is what uses the battery. Done on the
@@ -673,7 +710,9 @@ private struct SettingsMenu: View {
                     Label("Get ahead while charging", systemImage: "bolt")
                 }
                 if model.preparesAhead, preparedMinutes > 0 {
-                    Text("\(ReaderView.duration(minutes: preparedMinutes)) ready for listening on battery")
+                    Text(NaturalVoice.isNatural(model.selectedVoice)
+                        ? "\(ReaderView.duration(minutes: preparedMinutes)) saved for listening with the phone locked"
+                        : "\(ReaderView.duration(minutes: preparedMinutes)) ready for listening on battery")
                 }
             }
 
@@ -694,6 +733,55 @@ private struct SettingsMenu: View {
             Label("Voice, battery and screen", systemImage: "slider.horizontal.3")
         }
         .onReceive(model.player.$preparedMinutes.removeDuplicates()) { preparedMinutes = $0 }
+    }
+}
+
+/// Says that the book was read in the default voice for a while, and why.
+/// It stays until she closes it: by the time she is looking at the screen,
+/// the natural voice is already back.
+private struct StandInNotice: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var showing = false
+
+    var body: some View {
+        Group {
+            if showing {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "waveform.badge.exclamationmark")
+                        .foregroundStyle(Theme.berry)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Read in the default voice for a while")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Theme.ink)
+                        Text(
+                            "With the phone locked, the natural voice works more slowly than it reads, and what it had saved ran out. Rather than stop the book, it carried on in Juniper. Leave ArcVoice open on the charger to save a whole book ahead."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(Theme.inkSoft)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        model.player.dismissStandInNotice()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.inkFaint)
+                            .padding(6)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
+                }
+                .padding(14)
+                .card(radius: Theme.controlRadius + 4)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: showing)
+        .onReceive(model.player.$standInNotice.removeDuplicates()) { showing = $0 }
     }
 }
 

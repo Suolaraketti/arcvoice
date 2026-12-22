@@ -12,3 +12,4 @@ apple/.dd/
 apple/*-build.log
 apple/Frameworks/
 apple/build/
+.cache/

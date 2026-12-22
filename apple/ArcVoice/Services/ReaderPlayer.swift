@@ -181,6 +181,28 @@ final class ReaderPlayer: ObservableObject {
     /// Minutes of audio ready on disk from the sentence being read.
     @Published private(set) var preparedMinutes = 0
 
+    /// True while the book is being read in the default voice because the
+    /// natural voice ran out of saved audio with the app off screen. The
+    /// reader says so, and why.
+    @Published private(set) var readingInStandInVoice = false {
+        didSet { if readingInStandInVoice != oldValue { updateNowPlaying() } }
+    }
+
+    /// Set when the stand-in voice takes over and kept until she has read
+    /// why: by the time she opens the app, her voice is already back.
+    @Published private(set) var standInNotice = false
+
+    func dismissStandInNotice() { standInNotice = false }
+
+    /// The app came back to the screen: the natural voice can work again.
+    func appReturnedToScreen() {
+        NaturalVoice.isBlockedOffScreen = false
+        guard NaturalVoice.isNatural(voice) else { return }
+        // Sentences queued in the stand-in voice play out; the rest are
+        // made in her voice again.
+        startPump()
+    }
+
     /// True while sentences are being rendered, for the screen or for later.
     var isRendering: Bool { pumpTask != nil }
 
@@ -197,6 +219,8 @@ final class ReaderPlayer: ObservableObject {
             guard voice != oldValue else { return }
             // Throw away audio already rendered in the old voice.
             rendered.removeAll()
+            readingInStandInVoice = false
+            standInNotice = false
             refreshPrepared()
             guard book != nil else { return }
             seek(to: currentIndex)
@@ -238,6 +262,16 @@ final class ReaderPlayer: ObservableObject {
     /// video player's buffer. Rendering runs about three times faster than
     /// speech, so the buffer fills quickly and is topped up as it plays.
     private let bufferAheadSeconds = 30.0
+    /// The same for the natural voice off screen. One long sentence can take
+    /// it half a minute there, and the queue must outlast that.
+    private let offScreenBufferSeconds = 120.0
+    /// Off screen, with nothing saved for the next sentence, the natural
+    /// voice still gets to make it while at least this much is queued. Below
+    /// it, the default voice takes over.
+    private let standInBelowSeconds = 45.0
+    /// How much the stand-in voice queues. It renders over ten times faster
+    /// than it speaks, so this is plenty.
+    private let standInBufferSeconds = 16.0
     /// While paused, only this much is rendered: enough for play to be
     /// instant, without rendering half a minute of audio for every chapter
     /// she taps while finding her place. Rendering is what uses the battery.
@@ -456,8 +490,33 @@ final class ReaderPlayer: ObservableObject {
 
     /// True if audio may be rendered for later right now: on mains power,
     /// with the phone not running hot.
+    ///
+    /// The natural voice also saves ahead on battery: with the phone locked
+    /// it works slower than it speaks, so she needs a head start.
     private var canPrepareAhead: Bool {
-        preparesAhead && !preparingFailed && prepared != nil && PowerSource.isPluggedIn && PowerSource.isCool
+        guard preparesAhead, !preparingFailed, prepared != nil, PowerSource.isCool else { return false }
+        if NaturalVoice.isNatural(voice) {
+            // Off screen, once the stand-in voice has taken over it stays:
+            // saving a sentence here and there would switch voices back and
+            // forth in the middle of a page.
+            if ScreenGate.shared.isOnScreen { return true }
+            guard NaturalVoice.canWorkOffScreen, !readingInStandInVoice else { return false }
+            // If it keeps up by itself, saving ahead would only use battery.
+            return !NaturalVoice.keepsUpOffScreen(at: rate) || PowerSource.isPluggedIn
+        }
+        return PowerSource.isPluggedIn
+    }
+
+    /// How far ahead to save from where she is.
+    private var prepareLimitSeconds: Double {
+        guard NaturalVoice.isNatural(voice) else { return preparedAheadSeconds }
+        // On the charger, the whole book. On battery, the next hour.
+        return PowerSource.isPluggedIn ? 48 * 3600.0 : 60 * 60.0
+    }
+
+    /// True while the natural voice is off screen and slower than it speaks.
+    private var isNaturalOffScreen: Bool {
+        NaturalVoice.isNatural(voice) && !ScreenGate.shared.isOnScreen && !NaturalVoice.keepsUpOffScreen(at: rate)
     }
 
     private enum PumpResult {
@@ -476,7 +535,9 @@ final class ReaderPlayer: ObservableObject {
         guard pumpTask == nil, book != nil, state == .playing || state == .paused else { return }
         let pumpGeneration = generation
         let relaxed = chosen ?? (queuedSeconds >= relaxedBufferSeconds)
-        pumpTask = Task(priority: relaxed ? .utility : .userInitiated) { [weak self] in
+        // Off screen the natural voice needs the fast cores even with a full
+        // buffer: every second it gains is one more in her voice.
+        pumpTask = Task(priority: relaxed && !isNaturalOffScreen ? .utility : .userInitiated) { [weak self] in
             await self?.pump(generation: pumpGeneration, relaxed: relaxed)
         }
     }
@@ -501,8 +562,62 @@ final class ReaderPlayer: ObservableObject {
     private var queueWantsMore: Bool {
         guard nextToSynthesize < sentences.count else { return false }
         if let fence = sleepFence, nextToSynthesize > fence { return false }
-        let wanted = state == .playing ? bufferAheadSeconds : pausedBufferSeconds
+        // The stand-in voice queues little, so her voice is back within
+        // seconds of opening the app.
+        let playing = readingInStandInVoice
+            ? standInBufferSeconds : isNaturalOffScreen ? offScreenBufferSeconds : bufferAheadSeconds
+        let wanted = state == .playing ? playing : pausedBufferSeconds
         return queuedSeconds < wanted || nextToSynthesize <= currentIndex + 1
+    }
+
+    /// Renders and saves the next sentence that is not on disk yet. Returns
+    /// nil to carry on, or how the pump should end.
+    private func saveNext(
+        generation pumpGeneration: Int, relaxed: Bool, pruned: inout Bool
+    ) async -> PumpResult? {
+        guard canPrepareAhead, let cache = prepared else { return .done }
+        if !relaxed { return .relax }
+        if !pruned {
+            pruned = true
+            await cache.prune(before: currentIndex - preparedKeepBehind)
+        }
+        let wanted = await cache.nextMissing(
+            from: nextToSynthesize, sentenceCount: sentences.count, limit: prepareLimitSeconds)
+        guard pumpGeneration == generation, !Task.isCancelled, let index = wanted else { return .done }
+        if !isPreparing { isPreparing = true }
+
+        let started = ContinuousClock.now
+        let offScreen = isNaturalOffScreen
+        var samples: [Float]
+        do {
+            samples = try await engine.synthesize(
+                sentences[index], voice: voice, speed: rate,
+                after: paragraphEnds.contains(index) ? .paragraph : .sentence, forLater: true)
+        } catch SpeechEngineError.notLoaded {
+            return .done
+        } catch SpeechEngineError.needsScreen {
+            // The app left the screen. While the book plays, the pump starts
+            // again with the next buffer and goes on without the screen.
+            return .done
+        } catch SpeechEngineError.interrupted {
+            return pumpGeneration == generation && !Task.isCancelled ? nil : .done
+        } catch {
+            // The same beat of silence it gets when read live.
+            samples = [Float](repeating: 0, count: Int(SpeechEngine.sampleRate * 0.3))
+        }
+        guard pumpGeneration == generation, !Task.isCancelled else { return .done }
+        if offScreen {
+            let audio = Double(samples.count) / SpeechEngine.sampleRate
+            log.info("saved \(index) off screen: \(audio, format: .fixed(precision: 2))s of audio in \(started.duration(to: .now).description), buffer \(self.queuedSeconds, format: .fixed(precision: 1))s")
+        }
+        guard await cache.store(samples, for: index) else {
+            if pumpGeneration == generation { preparingFailed = true }
+            log.error("prepared audio could not be saved; preparing stops for this book")
+            return .done
+        }
+        guard pumpGeneration == generation else { return .done }
+        await refreshPreparedMinutes(cache)
+        return nil
     }
 
     /// Fills the player's queue up to `bufferAheadSeconds` of audio, then,
@@ -527,36 +642,9 @@ final class ReaderPlayer: ObservableObject {
         while !Task.isCancelled, pumpGeneration == generation, state == .playing || state == .paused {
             guard queueWantsMore else {
                 // The queue is full. With power to spare, render for later.
-                guard canPrepareAhead, let cache = prepared else { return .done }
-                if !relaxed { return .relax }
-                if !pruned {
-                    pruned = true
-                    await cache.prune(before: currentIndex - preparedKeepBehind)
+                if let result = await saveNext(generation: pumpGeneration, relaxed: relaxed, pruned: &pruned) {
+                    return result
                 }
-                let wanted = await cache.nextMissing(
-                    from: nextToSynthesize, sentenceCount: sentences.count, limit: preparedAheadSeconds)
-                guard pumpGeneration == generation, !Task.isCancelled, let index = wanted else { return .done }
-                if !isPreparing { isPreparing = true }
-
-                var samples: [Float]
-                do {
-                    samples = try await engine.synthesize(
-                        sentences[index], voice: voice, speed: rate,
-                        after: paragraphEnds.contains(index) ? .paragraph : .sentence)
-                } catch SpeechEngineError.notLoaded {
-                    return .done
-                } catch {
-                    // The same beat of silence it gets when read live.
-                    samples = [Float](repeating: 0, count: Int(SpeechEngine.sampleRate * 0.3))
-                }
-                guard pumpGeneration == generation, !Task.isCancelled else { return .done }
-                guard await cache.store(samples, for: index) else {
-                    if pumpGeneration == generation { preparingFailed = true }
-                    log.error("prepared audio could not be saved; preparing stops for this book")
-                    return .done
-                }
-                guard pumpGeneration == generation else { return .done }
-                await refreshPreparedMinutes(cache)
                 continue
             }
             if relaxed, queuedSeconds < relaxedBufferSeconds { return .hurry }
@@ -579,6 +667,7 @@ final class ReaderPlayer: ObservableObject {
             if let cache = prepared, let samples = await cache.samples(for: index) {
                 // Prepared while charging: nothing to render.
                 guard pumpGeneration == generation, !Task.isCancelled else { return .done }
+                if readingInStandInVoice { readingInStandInVoice = false }
                 if index == currentIndex { isBuffering = false }
                 waitingSince = nil
                 schedule(samples, index: index, endsSentence: true, generation: pumpGeneration)
@@ -586,6 +675,12 @@ final class ReaderPlayer: ObservableObject {
                 continue
             }
             guard pumpGeneration == generation, !Task.isCancelled else { return .done }
+            if isNaturalOffScreen, queuedSeconds > standInBelowSeconds, canPrepareAhead {
+                if let result = await saveNext(generation: pumpGeneration, relaxed: relaxed, pruned: &pruned) {
+                    return result
+                }
+                continue
+            }
             let text = sentences[index]
             let voiceName = voice
             let speed = rate
@@ -601,10 +696,26 @@ final class ReaderPlayer: ObservableObject {
 
             var whole: [Float]? = []
             for (number, piece) in pieces.enumerated() {
-                let samples: [Float]
+                var samples: [Float]
                 let started = ContinuousClock.now
                 do {
-                    samples = try await engine.synthesize(piece.text, voice: voiceName, speed: speed, after: piece.after)
+                    do {
+                        samples = try await engine.synthesize(
+                            piece.text, voice: voiceName, speed: speed, after: piece.after)
+                        if readingInStandInVoice, pumpGeneration == generation { readingInStandInVoice = false }
+                    } catch SpeechEngineError.needsScreen {
+                        // Her voice cannot work off screen and nothing is
+                        // saved for this sentence. The story goes on in the
+                        // default voice, and is not kept as if it were hers.
+                        samples = try await engine.synthesize(
+                            piece.text, voice: SpeechEngine.defaultVoice, speed: speed, after: piece.after)
+                        whole = nil
+                        if !readingInStandInVoice, pumpGeneration == generation {
+                            readingInStandInVoice = true
+                            standInNotice = true
+                            log.info("natural voice ran out off screen at sentence \(index); reading on in the default voice")
+                        }
+                    }
                 } catch SpeechEngineError.notLoaded {
                     // Buffering starts again once the voice has loaded.
                     return .done
@@ -834,7 +945,9 @@ final class ReaderPlayer: ObservableObject {
         }
         // The lock screen shows the chapter and page under the book's title.
         let page = "Page \(currentPage) of \(pagination.pageCount)"
-        let detail = currentChapter.map { "\($0.title) \u{00B7} \(page)" } ?? page
+        var detail = currentChapter.map { "\($0.title) \u{00B7} \(page)" } ?? page
+        // Locked is where the stand-in voice happens, so say it there too.
+        if readingInStandInVoice { detail = "Default voice for now \u{00B7} open ArcVoice for the natural voice \u{00B7} " + detail }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: book.title,
             MPMediaItemPropertyArtist: detail,
