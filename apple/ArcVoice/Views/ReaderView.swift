@@ -668,7 +668,7 @@ private struct SettingsMenu: View {
                     // named apart from the rest.
                     if model.voices.contains(where: \.isNatural) {
                         Section(NaturalVoice.engine == .neural
-                            ? "Natural voices (LFM3)" : "Natural voices (LFM3) \u{00B7} fastest while ArcVoice is open") {
+                            ? "Rosewater \u{00B7} works anywhere" : "Natural voices (LFM3) \u{00B7} fastest while ArcVoice is open") {
                             ForEach(model.voices.filter(\.isNatural), id: \.id) { voice in
                                 Text(voice.label).tag(voice.id)
                             }
@@ -687,17 +687,17 @@ private struct SettingsMenu: View {
                 Button {
                     Task { await model.getNaturalVoice() }
                 } label: {
-                    Label("Get the natural voice (\(NaturalVoice.downloadSize))", systemImage: "arrow.down.circle")
+                    Label("Get \(NaturalVoice.name) (\(NaturalVoice.downloadSize))", systemImage: "arrow.down.circle")
                 }
             case .downloading(let progress):
-                Text("Downloading the natural voice: \(Int(progress * 100))%")
+                Text("Downloading \(NaturalVoice.name): \(Int(progress * 100))%")
             case .measuring:
-                Text("Testing the natural voice on this device")
+                Text("Testing \(NaturalVoice.name) on this device")
             case .ready, .tooSlow:
                 Button(role: .destructive) {
                     Task { await model.removeNaturalVoice() }
                 } label: {
-                    Label("Remove the natural voice (frees \(NaturalVoice.downloadSize))", systemImage: "trash")
+                    Label("Remove \(NaturalVoice.name) (frees \(NaturalVoice.downloadSize))", systemImage: "trash")
                 }
             case .unavailable:
                 EmptyView()
@@ -755,7 +755,7 @@ private struct StandInNotice: View {
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Theme.ink)
                         Text(
-                            "With the phone locked, the natural voice works more slowly than it reads, and what it had saved ran out. Rather than stop the book, it carried on in Juniper. Leave ArcVoice open on the charger to save a whole book ahead."
+                            "With the phone locked, \(NaturalVoice.name) could not keep up, and what it had saved ran out. Rather than stop the book, it carried on in Juniper. Leave ArcVoice open on the charger to save a whole book ahead."
                         )
                         .font(.caption)
                         .foregroundStyle(Theme.inkSoft)

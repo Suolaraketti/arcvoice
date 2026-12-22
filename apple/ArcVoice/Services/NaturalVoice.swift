@@ -36,10 +36,18 @@ enum NaturalVoice {
     static func isNatural(_ voice: String) -> Bool { voice.hasPrefix(prefix) }
 
     /// The model has two voices and no more: it cannot copy a voice.
-    static let voices: [SpeechEngine.Voice] = [
-        .init(id: "lfm3/female", label: "Natural (female)"),
-        .init(id: "lfm3/male", label: "Natural (male)"),
-    ]
+    static var voices: [SpeechEngine.Voice] {
+        let name = engine == .neural ? "Rosewater" : "Natural"
+        return [
+            .init(id: "lfm3/female", label: "\(name) (female)"),
+            .init(id: "lfm3/male", label: "\(name) (male)"),
+        ]
+    }
+
+    /// Rosewater is our own build for the Neural Engine. The graphics
+    /// version is Liquid AI's own files, so it does not carry our name.
+    static var name: String { engine == .neural ? "Rosewater" : "the natural voice" }
+    static var nameAtStart: String { engine == .neural ? "Rosewater" : "The natural voice" }
 
     enum Engine: String {
         case neural, graphics
@@ -171,10 +179,11 @@ enum NaturalVoice {
 
     static var files: [RemoteFile] { engine == .neural ? neuralFiles : graphicsFiles }
 
-    /// Our own Neural Engine version, built by tools/lfm3-ane. It is not
-    /// online yet, so no device is offered it: `neuralAddress` is where the
-    /// files will be. Until then they can be put on a phone by hand.
-    private static let neuralAddress: String? = nil
+    /// Rosewater, our own Neural Engine version, built by tools/lfm3-ane. The
+    /// address names one exact version, so new files online never mix with
+    /// ones already on a phone.
+    private static let neuralAddress: String? =
+        "https://huggingface.co/Suolaraketti/rosewater/resolve/d09d3023d67ab84058fe937e09f2eac1e7d03dc5/"
 
     private static let neuralFiles: [RemoteFile] = {
         let sizes: KeyValuePairs<String, Int64> = [
@@ -256,6 +265,14 @@ enum NaturalVoice {
             let size = (try? directory.appendingPathComponent(file.name).resourceValues(forKeys: [.fileSizeKey]))?
                 .fileSize ?? 0
             return Int64(size) == file.bytes
+        }
+    }
+
+    /// The graphics version's files, once Rosewater has taken its place.
+    static func removeGraphicsFiles() {
+        guard engine == .neural, let directory = try? directory(create: false) else { return }
+        for file in graphicsFiles {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(file.name))
         }
     }
 

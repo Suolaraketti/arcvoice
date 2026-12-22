@@ -201,7 +201,17 @@ final class AppModel: ObservableObject {
             naturalVoice = .failed("The voices are not ready yet. Try again in a moment.")
             return
         }
+        if !NaturalVoice.isDownloaded {
+            // Timings of another version say nothing about this one.
+            NaturalVoice.measuredSpeed = nil
+            NaturalVoice.processorSpeed = nil
+        }
         naturalVoice = .downloading(progress: 0)
+        #if os(iOS)
+        // A phone that locks itself would stop the download.
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = false }
+        #endif
         do {
             try await engine.downloadNaturalVoice { fraction, _ in
                 Task { @MainActor in
@@ -229,6 +239,7 @@ final class AppModel: ObservableObject {
             NaturalVoice.measuredSpeed = speed
             voices = await engine.refreshNaturalVoices()
             if speed >= NaturalVoice.slowestUsefulSpeed {
+                NaturalVoice.removeGraphicsFiles()
                 naturalVoice = .ready(speed: speed)
                 selectedVoice = NaturalVoice.voices[0].id
             } else {

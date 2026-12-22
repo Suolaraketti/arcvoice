@@ -16,6 +16,34 @@ enum VoiceTest {
         return arguments.dropFirst(at + 1).first.flatMap(Double.init) ?? 60
     }
 
+    /// `-voiceDownload` deletes the natural voice, then gets it the way the
+    /// app's Download button does, and writes down each stage.
+    static var downloads: Bool { ProcessInfo.processInfo.arguments.contains("-voiceDownload") }
+
+    @MainActor static func startDownload() async {
+        let file = URL.documentsDirectory.appendingPathComponent("voice-test.txt")
+        let zero = Date()
+        var text = ""
+        func say(_ line: String) {
+            text += String(format: "[%6.1f] ", Date().timeIntervalSince(zero)) + line + "\n"
+            try? Data(text.utf8).write(to: file)
+        }
+        let model = AppModel.shared
+        await model.prepareVoice()
+        await model.removeNaturalVoice()
+        say("start: engine \(NaturalVoice.engine.rawValue), \(NaturalVoice.downloadSize), \(model.naturalVoice)")
+        let watcher = Task { @MainActor in
+            while !Task.isCancelled {
+                say("\(model.naturalVoice)")
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+        await model.getNaturalVoice()
+        watcher.cancel()
+        say("END: \(model.naturalVoice), voice \(model.selectedVoice), usable \(NaturalVoice.isUsable), "
+            + model.voices.prefix(3).map(\.label).joined(separator: " / "))
+    }
+
     private static let lines = [
         "She looked up from the letter, and for a moment neither of them said a word.",
         "The rain had stopped by the time they reached the old house at the end of the lane.",

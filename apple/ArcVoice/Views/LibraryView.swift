@@ -461,16 +461,16 @@ private struct VoiceStatusBanner: View {
 /// download and the speed test that decides whether it is used here.
 private struct NaturalVoiceCard: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage("naturalVoiceOfferClosed") private var offerClosed = false
+    @AppStorage("rosewaterOfferClosed") private var offerClosed = false
     /// The result is shown once, until she closes it.
-    @AppStorage("naturalVoiceResultSeen") private var resultSeen = false
+    @AppStorage("rosewaterResultSeen") private var resultSeen = false
 
     var body: some View {
         switch model.naturalVoice {
         case .offered where !offerClosed && model.voiceState == .ready:
             card(
-                title: "A more natural voice is available",
-                text: "The most lifelike voice ArcVoice has. It is a \(NaturalVoice.downloadSize) download, best on Wi-Fi with ArcVoice left open, and it is tested on this device before it is used. Juniper and the other voices stay."
+                title: NaturalVoice.engine == .neural ? "Meet Rosewater, a more natural voice" : "A more natural voice is available",
+                text: "The most lifelike voice ArcVoice has. It is a \(NaturalVoice.downloadSize) download, best on Wi-Fi with ArcVoice left open, and it is tested on this device before it is used. Juniper and the other voices stay.\(NaturalVoice.engine == .neural ? " Rosewater is a modified version of LFM3-Audio-2B by Liquid AI." : "")"
             ) {
                 Button("Download") { Task { await model.getNaturalVoice() } }
                     .buttonStyle(BerryPillStyle())
@@ -479,32 +479,34 @@ private struct NaturalVoiceCard: View {
                     .foregroundStyle(Theme.inkSoft)
             }
         case .downloading(let progress):
-            card(title: "Downloading the natural voice", text: "Keep ArcVoice open until it finishes.") {
+            card(title: "Downloading \(NaturalVoice.name)", text: "Keep ArcVoice open until it finishes.") {
                 ProgressView(value: min(1, max(0, progress)))
                     .tint(Theme.berry)
             }
         case .measuring:
-            card(title: "Testing the natural voice on this device", text: "This takes under a minute. Keep ArcVoice open.") {
+            card(title: "Testing \(NaturalVoice.name) on this device", text: "This can take a couple of minutes the first time. Keep ArcVoice open.") {
                 ProgressView()
             }
         case .ready(let speed) where !resultSeen:
             card(
-                title: "The natural voice is ready",
-                text: "It makes \(Self.times(speed)) as much speech as it speaks on this device. It only makes new audio while ArcVoice is open on screen, and saves ahead as it goes. If the saved audio runs out while ArcVoice is off screen, the book carries on in Juniper. Change voices from the reader's settings."
+                title: "\(NaturalVoice.nameAtStart) is ready",
+                text: NaturalVoice.engine == .neural
+                    ? "It makes \(Self.times(speed)) as much speech as it speaks on this device, so it can keep reading with the phone locked. If it ever falls behind, the book carries on in Juniper. After an update, its first start can take a minute. Change voices from the reader's settings."
+                    : "It makes \(Self.times(speed)) as much speech as it speaks on this device. It only makes new audio while ArcVoice is open on screen, and saves ahead as it goes. If the saved audio runs out while ArcVoice is off screen, the book carries on in Juniper. Change voices from the reader's settings."
             ) {
                 Button("OK") { resultSeen = true }
                     .buttonStyle(BerryPillStyle())
             }
         case .tooSlow(let speed) where !resultSeen:
             card(
-                title: "The natural voice is too slow on this device",
+                title: "\(NaturalVoice.nameAtStart) is too slow on this device",
                 text: "It made only \(Self.times(speed)) as much speech as it speaks here, which is not enough to read without stuttering. ArcVoice stays on the voice you had. You can remove the download from the reader's settings."
             ) {
                 Button("OK") { resultSeen = true }
                     .buttonStyle(BerryPillStyle())
             }
         case .failed(let reason):
-            card(title: "The natural voice couldn't be set up", text: reason) {
+            card(title: "\(NaturalVoice.nameAtStart) couldn't be set up", text: reason) {
                 Button("Try again") { Task { await model.getNaturalVoice() } }
                     .font(.footnote)
             }

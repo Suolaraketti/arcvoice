@@ -55,9 +55,9 @@ reaches every device at once.
     (`apple/ArcVoice.entitlements`), which must also be switched on for the
     app's identifier in Apple's developer portal. On an iPhone 16 Plus with
     iOS 26 it ran locked at 7 to 8x, working 14% of the time at reading pace
-    (`Services/VoiceTest.swift`). iOS 27 and 6 GB phones are untested. Its
-    files are not online yet, so no device is offered it (`neuralAddress` in
-    `Services/NaturalVoice.swift`). See
+    (`Services/VoiceTest.swift`). iOS 27 and 6 GB phones are untested. It is called
+    Rosewater in the app, which downloads it from
+    [Hugging Face](https://huggingface.co/Suolaraketti/rosewater). See
     `Services/NeuralVoice.swift` and `tools/lfm3-ane`.
   - Graphics chip (1.4 GB, Macs, and iPhones where the other is too slow).
     About 3x real time on an M3, but iOS only allows it on screen. On battery
