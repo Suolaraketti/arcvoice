@@ -233,6 +233,42 @@ enum NaturalVoice {
         for part in oldParts { try? FileManager.default.removeItem(at: directory.appendingPathComponent(part)) }
     }
 
+    /// What iOS left behind when it could not finish preparing Rosewater:
+    /// hundreds of megabytes that nothing uses again. Only call this while
+    /// no model is being loaded.
+    static func removeLeftovers() {
+        removeOldParts()
+        let files = FileManager.default
+        guard engine == .neural, let id = Bundle.main.bundleIdentifier,
+              let caches = files.urls(for: .cachesDirectory, in: .userDomainMask).first,
+              let all = files.enumerator(
+                at: caches.appendingPathComponent("\(id)/com.apple.e5rt.e5bundlecache"), includingPropertiesForKeys: nil)
+        else { return }
+        var unfinished: [URL] = []
+        for case let url as URL in all where url.pathExtension == "bundle" && url.lastPathComponent.contains(".tmp.") {
+            unfinished.append(url)
+            all.skipDescendants()
+        }
+        for url in unfinished { try? files.removeItem(at: url) }
+    }
+
+    /// Room iOS should have for preparing Rosewater, beyond the download.
+    static let roomToPrepare: Int64 = 3_000_000_000
+
+    /// Free space, counting what iOS would clear for something important.
+    static var freeSpace: Int64? {
+        (try? URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
+    }
+
+    /// Set if there is too little room, to say so in plain words.
+    static func shortOfRoom(downloading: Bool) -> SpeechEngineError? {
+        guard engine == .neural, let free = freeSpace else { return nil }
+        let left = downloading ? files.filter { !complete([$0]) }.reduce(0) { $0 + $1.bytes } : 0
+        let needed = roomToPrepare + left
+        return free < needed ? .needsRoom(needed: needed, free: free) : nil
+    }
+
     /// True if an earlier Rosewater is on the phone and only part of it
     /// has to be downloaded again.
     static var needsUpdate: Bool {

@@ -21,6 +21,11 @@ enum VoiceTest {
     /// app's Download button does, and writes down each stage.
     static var downloads: Bool { ProcessInfo.processInfo.arguments.contains("-voiceDownload") }
 
+    /// Space really free, without what iOS might clear.
+    private static func free() -> Int {
+        ((try? URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity ?? 0) / 1_000_000
+    }
+
     /// `-voiceForget` takes the newest parts away, as on a phone that has an
     /// earlier Rosewater. `-voiceUpdate`, on the next start, gets them back
     /// the way the Update button does.
@@ -51,10 +56,10 @@ enum VoiceTest {
         let model = AppModel.shared
         await model.prepareVoice()
         if !updates { await model.removeNaturalVoice() }
-        say("start: engine \(NaturalVoice.engine.rawValue), \(NaturalVoice.leftToDownload), \(model.naturalVoice), update \(NaturalVoice.needsUpdate), voice \(model.selectedVoice)")
+        say("free \(free()) MB, or \((NaturalVoice.freeSpace ?? 0) / 1_000_000) if cleared; start: engine \(NaturalVoice.engine.rawValue), \(NaturalVoice.leftToDownload), \(model.naturalVoice), update \(NaturalVoice.needsUpdate), voice \(model.selectedVoice)")
         let watcher = Task { @MainActor in
             while !Task.isCancelled {
-                say("\(model.naturalVoice)")
+                say("\(model.naturalVoice), free \(free()) MB")
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -140,6 +145,7 @@ enum VoiceTest {
                 try? Data(text.utf8).write(to: file)
             }
             let work = URL.temporaryDirectory.appendingPathComponent("convert")
+            say("start, free \(free()) MB")
             for name in models {
                 for time in 1...times {
                     autoreleasepool {
@@ -179,13 +185,25 @@ enum VoiceTest {
                             for _ in 0..<5 { try step() }
                             began = Date()
                             for _ in 0..<30 { try step() }
-                            say(String(format: "%@ #%d: ready in %.1f s, step %.2f ms", name, time, load, Date().timeIntervalSince(began) / 30 * 1000))
+                            say(String(format: "%@ #%d: ready in %.1f s, step %.2f ms, free %d MB", name, time, load, Date().timeIntervalSince(began) / 30 * 1000, free()))
                         } catch { say("\(name) #\(time): FAILED \("\(error)".prefix(160))") }
                     }
                 }
             }
             try? files.removeItem(at: work)
             try? files.removeItem(at: URL.documentsDirectory.appendingPathComponent("convert"))
+            say("models deleted, free \(free()) MB")
+            Thread.sleep(forTimeInterval: 15)
+            say("15 s later, free \(free()) MB")
+            // Does iOS let go of its own copies when the app drops its record of them?
+            if ProcessInfo.processInfo.arguments.contains("-dropCopies"), let id = Bundle.main.bundleIdentifier {
+                let cache = URL.cachesDirectory.appendingPathComponent("\(id)/com.apple.e5rt.e5bundlecache")
+                do { try files.removeItem(at: cache) } catch { say("not removed: \(error)") }
+                for wait in [2, 10, 20] {
+                    Thread.sleep(forTimeInterval: Double(wait))
+                    say("record dropped, \(wait) s more, free \(free()) MB")
+                }
+            }
             say("END, \(memory())")
         }.start()
     }

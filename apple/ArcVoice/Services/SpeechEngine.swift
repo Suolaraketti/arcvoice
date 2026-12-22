@@ -14,6 +14,8 @@ enum SpeechEngineError: LocalizedError {
     /// The Neural Engine voice is still being prepared, or, if it gave up,
     /// could not be. Another voice reads meanwhile.
     case notReady(gaveUp: Bool)
+    /// Too little storage to prepare Rosewater, in bytes.
+    case needsRoom(needed: Int64, free: Int64)
 
     var errorDescription: String? {
         switch self {
@@ -24,6 +26,9 @@ enum SpeechEngineError: LocalizedError {
         case .interrupted: return "The natural voice was interrupted."
         case .notReady(let gaveUp):
             return gaveUp ? "\(NaturalVoice.nameAtStart) could not be started." : "\(NaturalVoice.nameAtStart) is still getting ready."
+        case .needsRoom(let needed, let free):
+            let size = { (bytes: Int64) in String(format: "%.1f GB", Double(bytes) / 1_000_000_000) }
+            return "This device is low on storage. \(NaturalVoice.nameAtStart) needs about \(size(needed)) free to get ready, and there is \(size(free)). Make some room, then try again. Your books are safe, and Juniper keeps reading."
         }
     }
 }
@@ -209,7 +214,10 @@ actor SpeechEngine {
     /// is already saved, must not wait for that.
     private func neuralModel() async throws -> NeuralVoiceModel {
         if let neural { return neural }
-        if neuralLoading == nil { neuralLoadBegan = .now }
+        if neuralLoading == nil {
+            neuralLoadBegan = .now
+            NaturalVoice.removeLeftovers()
+        }
         let loading = neuralLoading ?? Task.detached(priority: .userInitiated) {
             #if DEBUG
             // For testing: -RosewaterLoadDelay 20 -RosewaterLoadFails YES
@@ -248,6 +256,17 @@ actor SpeechEngine {
             }
             throw error
         }
+    }
+
+    /// Setting up tries twice, since the parts that did get prepared are kept.
+    /// What went wrong is said in words she can use; the log has the rest.
+    private func neuralModelForSetup() async throws -> NeuralVoiceModel {
+        if let model = try? await neuralModel() { return model }
+        if let short = NaturalVoice.shortOfRoom(downloading: false) { throw short }
+        try await Task.sleep(for: .seconds(2))
+        if let model = try? await neuralModel() { return model }
+        throw NaturalVoice.shortOfRoom(downloading: false)
+            ?? SpeechEngineError.engine("\(NaturalVoice.nameAtStart) could not start this time. Restarting the phone can help. Juniper keeps reading, and nothing has to be downloaded again.")
     }
 
     private func neuralFailed(_ error: Error) {
@@ -405,6 +424,8 @@ actor SpeechEngine {
     /// Downloads the natural voice's files. Safe to call again after a
     /// failure: finished files are kept.
     func downloadNaturalVoice(progress: @escaping @Sendable (Double, String) -> Void) async throws {
+        if neuralLoading == nil, neural == nil { NaturalVoice.removeLeftovers() }
+        if !NaturalVoice.isDownloaded, let short = NaturalVoice.shortOfRoom(downloading: true) { throw short }
         let files = NaturalVoice.files.map { RemoteFile(path: $0.name, url: $0.url, bytes: $0.bytes) }
         try await Self.download(files, into: NaturalVoice.directory(), progress: progress)
         // Trouble with older files says nothing about these.
@@ -419,7 +440,7 @@ actor SpeechEngine {
         guard engine != nil else { throw SpeechEngineError.notLoaded }
         let speak: (String, [String]) throws -> [Float]
         if NaturalVoice.engine == .neural {
-            let model = try await neuralModel()
+            let model = try await neuralModelForSetup()
             speak = { try model.speak($0, male: false, upcoming: $1) }
         } else {
             let model = try naturalModel(mayUseProcessor: false)
