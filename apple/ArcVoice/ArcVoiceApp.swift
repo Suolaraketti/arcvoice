@@ -34,7 +34,12 @@ struct ArcVoiceApp: App {
                 }
                 // Start loading the voice right away so it is ready by the
                 // time she has picked a book.
-                .task { await model.prepareVoice() }
+                .task {
+                    #if DEBUG && os(iOS) && !targetEnvironment(simulator)
+                    if VoiceTest.seconds != nil { return VoiceTest.start() }
+                    #endif
+                    await model.prepareVoice()
+                }
                 // The position is only written every few seconds while
                 // reading on; make sure it is on disk before the app can go.
                 .onChange(of: scenePhase) { _, phase in

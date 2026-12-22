@@ -261,6 +261,8 @@ actor SpeechEngine {
                 // on, and hers is tried again when the app is back.
                 neural = nil
                 NaturalVoice.isBlockedOffScreen = true
+                // No longer shown to work there, so audio is saved ahead.
+                NaturalVoice.processorSpeed = nil
                 throw SpeechEngineError.needsScreen
             }
         } else {

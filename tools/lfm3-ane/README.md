@@ -22,8 +22,9 @@ from memory. Ours:
 | Download | 2.4 GB | 1.6 GB |
 | Words marked wrong, 40 unseen sentences | 14 of 723 | 12 of 723 |
 
-Most of those words are the recogniser's spelling (Bennett, gray). None of
-this has run on an iPhone yet.
+Most of those words are the recogniser's spelling (Bennett, gray). On an
+iPhone 16 Plus (iOS 26.7) it runs at 7 to 8x with the phone locked, in about
+280 MB of app memory. The first load after an install takes about a minute.
 
 ## What the Neural Engine wants (found by trial, macOS 27.0)
 

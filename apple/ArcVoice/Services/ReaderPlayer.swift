@@ -496,6 +496,11 @@ final class ReaderPlayer: ObservableObject {
     private var canPrepareAhead: Bool {
         guard preparesAhead, !preparingFailed, prepared != nil, PowerSource.isCool else { return false }
         if NaturalVoice.isNatural(voice) {
+            // Shown to keep up with the phone locked: saving ahead would
+            // only cost battery and heat.
+            if NaturalVoice.processorSpeed != nil, NaturalVoice.keepsUpOffScreen(at: rate) {
+                return PowerSource.isPluggedIn
+            }
             // Off screen, once the stand-in voice has taken over it stays:
             // saving a sentence here and there would switch voices back and
             // forth in the middle of a page.
