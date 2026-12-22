@@ -184,7 +184,7 @@ enum NaturalVoice {
     /// address names one exact version, so new files online never mix with
     /// ones already on a phone.
     private static let neuralAddress: String? =
-        "https://huggingface.co/Suolaraketti/rosewater/resolve/d09d3023d67ab84058fe937e09f2eac1e7d03dc5/"
+        "https://huggingface.co/Suolaraketti/rosewater/resolve/2fce5ed5e878a3481213b51c9134ee454b6e14f3/"
 
     private static let neuralFiles: [RemoteFile] = {
         let sizes: KeyValuePairs<String, Int64> = [

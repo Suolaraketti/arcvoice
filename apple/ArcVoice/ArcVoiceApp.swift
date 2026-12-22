@@ -38,7 +38,8 @@ struct ArcVoiceApp: App {
                     #if DEBUG && os(iOS) && !targetEnvironment(simulator)
                     if VoiceTest.conversions != nil { return VoiceTest.startConversions() }
                     if VoiceTest.bookSeconds != nil { return await VoiceTest.startBook() }
-                    if VoiceTest.downloads { return await VoiceTest.startDownload() }
+                    if VoiceTest.forgets { return await VoiceTest.forget() }
+                    if VoiceTest.downloads || VoiceTest.updates { return await VoiceTest.startDownload() }
                     if VoiceTest.seconds != nil { return VoiceTest.start() }
                     #endif
                     await model.prepareVoice()

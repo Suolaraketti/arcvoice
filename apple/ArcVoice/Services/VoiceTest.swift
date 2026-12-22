@@ -21,6 +21,25 @@ enum VoiceTest {
     /// app's Download button does, and writes down each stage.
     static var downloads: Bool { ProcessInfo.processInfo.arguments.contains("-voiceDownload") }
 
+    /// `-voiceForget` takes the newest parts away, as on a phone that has an
+    /// earlier Rosewater. `-voiceUpdate`, on the next start, gets them back
+    /// the way the Update button does.
+    static var forgets: Bool { ProcessInfo.processInfo.arguments.contains("-voiceForget") }
+    static var updates: Bool { ProcessInfo.processInfo.arguments.contains("-voiceUpdate") }
+
+    @MainActor static func forget() async {
+        await AppModel.shared.prepareVoice()
+        AppModel.shared.selectedVoice = NaturalVoice.voices[1].id
+        guard let lanes = try? NaturalVoice.directory().appendingPathComponent("lanes") else { return }
+        for part in ["depth-in", "depth-pass"] {
+            let new = lanes.appendingPathComponent(part + "-2.mlmodelc")
+            let old = lanes.appendingPathComponent(part + ".mlmodelc")
+            if !FileManager.default.fileExists(atPath: old.path) { try? FileManager.default.copyItem(at: new, to: old) }
+            try? FileManager.default.removeItem(at: new)
+        }
+        try? Data("forgotten\n".utf8).write(to: URL.documentsDirectory.appendingPathComponent("voice-test.txt"))
+    }
+
     @MainActor static func startDownload() async {
         let file = URL.documentsDirectory.appendingPathComponent("voice-test.txt")
         let zero = Date()
@@ -31,8 +50,8 @@ enum VoiceTest {
         }
         let model = AppModel.shared
         await model.prepareVoice()
-        await model.removeNaturalVoice()
-        say("start: engine \(NaturalVoice.engine.rawValue), \(NaturalVoice.downloadSize), \(model.naturalVoice)")
+        if !updates { await model.removeNaturalVoice() }
+        say("start: engine \(NaturalVoice.engine.rawValue), \(NaturalVoice.leftToDownload), \(model.naturalVoice), update \(NaturalVoice.needsUpdate), voice \(model.selectedVoice)")
         let watcher = Task { @MainActor in
             while !Task.isCancelled {
                 say("\(model.naturalVoice)")
@@ -43,6 +62,8 @@ enum VoiceTest {
         watcher.cancel()
         say("END: \(model.naturalVoice), voice \(model.selectedVoice), usable \(NaturalVoice.isUsable), "
             + model.voices.prefix(3).map(\.label).joined(separator: " / "))
+        let lanes = (try? FileManager.default.contentsOfDirectory(atPath: NaturalVoice.directory().appendingPathComponent("lanes").path)) ?? []
+        say("parts: \(lanes.sorted().joined(separator: ", "))")
     }
 
     /// `-bookTest <seconds>` reads a made-up book through the real player,
