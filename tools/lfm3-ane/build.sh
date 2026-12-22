@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the Neural Engine voice from the original model into .cache/app:
 #   lanes/first, lanes/second   the language model, 4 bits, four lanes
-#   lanes/depth-in, depth-pass  the depth decoder, 8 bits, four lanes
+#   lanes/depth-in-2, depth-pass-2  the depth decoder, 8 bits, four lanes
 #   coreml, assets              the codec and tables, as FluidInference made them
 # Needs about 10 GB free and 20 minutes. Run it with nothing else heavy open:
 # with 8 GB of memory only one step may run at a time.
@@ -28,7 +28,13 @@ make() { # name, convert.py options
 }
 make first --layers 0 12 --span $span --weights .cache/shrunk/q$bits
 make second --layers 12 24 --span $span --weights .cache/shrunk/q$bits
-make depth --depth --bits 8
+# Large kernels in this part crash Apple's converter on some devices, so they
+# are cut into pieces of at most 4 MB. The answers stay exactly the same.
+make depth --depth --bits 8 --piece 4
+for part in in pass; do
+    rm -rf .cache/app/lanes/depth-$part-2.mlmodelc
+    mv .cache/app/lanes/depth-$part.mlmodelc .cache/app/lanes/depth-$part-2.mlmodelc
+done
 for part in coreml/CodecDecoder-fp16.mlmodelc assets; do
     mkdir -p "$(dirname .cache/app/$part)"; ln -sfn "$PWD/.cache/model/$part" .cache/app/$part
 done

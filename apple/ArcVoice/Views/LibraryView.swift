@@ -467,6 +467,14 @@ private struct NaturalVoiceCard: View {
 
     var body: some View {
         switch model.naturalVoice {
+        case .offered where NaturalVoice.needsUpdate && model.voiceState == .ready:
+            card(
+                title: "Rosewater has a fix",
+                text: "It starts more reliably now. The update is \(NaturalVoice.leftToDownload), and Rosewater is tested again afterwards. Keep ArcVoice open. Until then, Juniper reads."
+            ) {
+                Button("Update") { Task { await model.getNaturalVoice() } }
+                    .buttonStyle(BerryPillStyle())
+            }
         case .offered where !offerClosed && model.voiceState == .ready:
             card(
                 title: NaturalVoice.engine == .neural ? "Meet Rosewater, a more natural voice" : "A more natural voice is available",

@@ -54,3 +54,14 @@ into parts), so the app reads long sentences in parts.
 
 The numbers above are from 2026-12-21 on an M3 with 8 GB. The first load on a
 device takes 15 to 30 seconds, later ones about 1.
+
+## Keep kernels small
+
+Apple's converter splits kernels that are too large for it, and that step
+(`ZinMirKernelSizeSplitterEngine`) can crash with a null pointer. The voice then
+does not start, starts over, or runs slowly. The depth decoder's 8-bit layers
+set it off: 3 of 3 fresh conversions on an iPhone 16 Plus. `--piece 4` cuts them
+first, and 30 of 30 were clean. The 4-bit language layers convert without it.
+iOS keeps finished conversions, so a test must change a weight each time:
+`-convertTest` in the debug app does (`VoiceTest.swift`). After a crash the
+converter on a Mac can hang for minutes, and results until then mean nothing.

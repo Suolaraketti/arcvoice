@@ -101,6 +101,8 @@ final class AppModel: ObservableObject {
         var savedVoice = UserDefaults.standard.string(forKey: Keys.voice) ?? SpeechEngine.defaultVoice
         // Kokoro's voices are gone. Anyone who was on one moves to the default.
         if !savedVoice.hasPrefix("phonon/"), !(NaturalVoice.isNatural(savedVoice) && NaturalVoice.isUsable) {
+            // Waiting for an update: go back to this one afterwards.
+            if NaturalVoice.isNatural(savedVoice) { UserDefaults.standard.set(savedVoice, forKey: Self.voiceBeforeUpdateKey) }
             savedVoice = SpeechEngine.defaultVoice
             UserDefaults.standard.set(savedVoice, forKey: Keys.voice)
         }
@@ -242,8 +244,11 @@ final class AppModel: ObservableObject {
             voices = await engine.refreshNaturalVoices()
             if speed >= NaturalVoice.slowestUsefulSpeed {
                 NaturalVoice.removeGraphicsFiles()
+                NaturalVoice.removeOldParts()
                 naturalVoice = .ready(speed: speed)
-                selectedVoice = NaturalVoice.voices[0].id
+                let before = UserDefaults.standard.string(forKey: Self.voiceBeforeUpdateKey)
+                selectedVoice = NaturalVoice.voices.first { $0.id == before }?.id ?? NaturalVoice.voices[0].id
+                UserDefaults.standard.removeObject(forKey: Self.voiceBeforeUpdateKey)
             } else {
                 naturalVoice = .tooSlow(speed: speed)
             }
@@ -254,6 +259,8 @@ final class AppModel: ObservableObject {
             naturalVoice = .failed(error.localizedDescription)
         }
     }
+
+    private static let voiceBeforeUpdateKey = "voiceBeforeRosewaterUpdate"
 
     /// Starts the natural voice again after it gave up.
     func retryNaturalVoice() {

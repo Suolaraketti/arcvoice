@@ -198,16 +198,16 @@ enum NaturalVoice {
             "lanes/second.mlmodelc/model.mil": 276_341,
             "lanes/second.mlmodelc/weights/weight.bin": 367_125_504,
             "lanes/second.mlmodelc/analytics/coremldata.bin": 243,
-            "lanes/depth-in.mlmodelc/coremldata.bin": 304,
-            "lanes/depth-in.mlmodelc/metadata.json": 1_676,
-            "lanes/depth-in.mlmodelc/model.mil": 2_589,
-            "lanes/depth-in.mlmodelc/weights/weight.bin": 26_001_728,
-            "lanes/depth-in.mlmodelc/analytics/coremldata.bin": 243,
-            "lanes/depth-pass.mlmodelc/coremldata.bin": 310,
-            "lanes/depth-pass.mlmodelc/metadata.json": 2_179,
-            "lanes/depth-pass.mlmodelc/model.mil": 82_234,
-            "lanes/depth-pass.mlmodelc/weights/weight.bin": 62_264_320,
-            "lanes/depth-pass.mlmodelc/analytics/coremldata.bin": 243,
+            "lanes/depth-in-2.mlmodelc/coremldata.bin": 304,
+            "lanes/depth-in-2.mlmodelc/metadata.json": 1_703,
+            "lanes/depth-in-2.mlmodelc/model.mil": 19_295,
+            "lanes/depth-in-2.mlmodelc/weights/weight.bin": 26_003_840,
+            "lanes/depth-in-2.mlmodelc/analytics/coremldata.bin": 243,
+            "lanes/depth-pass-2.mlmodelc/coremldata.bin": 310,
+            "lanes/depth-pass-2.mlmodelc/metadata.json": 2_157,
+            "lanes/depth-pass-2.mlmodelc/model.mil": 114_945,
+            "lanes/depth-pass-2.mlmodelc/weights/weight.bin": 62_268_112,
+            "lanes/depth-pass-2.mlmodelc/analytics/coremldata.bin": 243,
             "coreml/CodecDecoder-fp16.mlmodelc/coremldata.bin": 785,
             "coreml/CodecDecoder-fp16.mlmodelc/metadata.json": 16_902,
             "coreml/CodecDecoder-fp16.mlmodelc/model.mil": 714_229,
@@ -222,6 +222,22 @@ enum NaturalVoice {
         let base = neuralAddress ?? "https://localhost/"
         return sizes.map { RemoteFile(name: $0.key, url: URL(string: base + $0.key)!, bytes: $0.value) }
     }()
+
+    /// The first depth decoder crashed Apple's converter on some phones. A
+    /// changed part gets a new name: files are checked by size alone, and
+    /// parts of two versions must never mix.
+    private static let oldParts = ["lanes/depth-in.mlmodelc", "lanes/depth-pass.mlmodelc"]
+
+    static func removeOldParts() {
+        guard engine == .neural, let directory = try? directory(create: false) else { return }
+        for part in oldParts { try? FileManager.default.removeItem(at: directory.appendingPathComponent(part)) }
+    }
+
+    /// True if an earlier Rosewater is on the phone and only part of it
+    /// has to be downloaded again.
+    static var needsUpdate: Bool {
+        engine == .neural && !isDownloaded && complete(neuralFiles.filter { !$0.name.hasPrefix("lanes/depth") })
+    }
 
     /// The exact files she listened to in the comparison.
     private static let graphicsFiles: [RemoteFile] = {
@@ -239,8 +255,16 @@ enum NaturalVoice {
     static var downloadBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 
     /// "1.6 GB".
-    static var downloadSize: String {
-        String(format: "%.1f GB", Double(downloadBytes) / 1_000_000_000)
+    static var downloadSize: String { size(downloadBytes) }
+
+    /// What is still missing: "88 MB" for an update.
+    static var leftToDownload: String {
+        size(files.filter { !complete([$0]) }.reduce(0) { $0 + $1.bytes })
+    }
+
+    private static func size(_ bytes: Int64) -> String {
+        bytes < 950_000_000
+            ? "\(Int((Double(bytes) / 1_000_000).rounded())) MB" : String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
     }
 
     /// Application Support, so iOS never deletes gigabytes behind her back.

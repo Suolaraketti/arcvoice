@@ -407,6 +407,9 @@ actor SpeechEngine {
     func downloadNaturalVoice(progress: @escaping @Sendable (Double, String) -> Void) async throws {
         let files = NaturalVoice.files.map { RemoteFile(path: $0.name, url: $0.url, bytes: $0.bytes) }
         try await Self.download(files, into: NaturalVoice.directory(), progress: progress)
+        // Trouble with older files says nothing about these.
+        neuralFailures = 0
+        UserDefaults.standard.removeObject(forKey: Self.gaveUpKey)
     }
 
     /// How many seconds of speech the natural voice makes per second on this

@@ -687,7 +687,7 @@ private struct SettingsMenu: View {
                 Button {
                     Task { await model.getNaturalVoice() }
                 } label: {
-                    Label("Get \(NaturalVoice.name) (\(NaturalVoice.downloadSize))", systemImage: "arrow.down.circle")
+                    Label("\(NaturalVoice.needsUpdate ? "Update" : "Get") \(NaturalVoice.name) (\(NaturalVoice.leftToDownload))", systemImage: "arrow.down.circle")
                 }
             case .downloading(let progress):
                 Text("Downloading \(NaturalVoice.name): \(Int(progress * 100))%")

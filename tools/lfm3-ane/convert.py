@@ -68,6 +68,13 @@ def blocks(lanes, span):
     each = max(1, min(lanes, (1 << 20) // (4 * span * 128 * 2)))
     return [range(i, min(i + each, lanes)) for i in range(0, lanes, each)]
 
+def cuts(rows, cols, limit):
+    """Row ranges that keep each kernel under `limit` MB unpacked. Apple's
+    converter splits larger ones itself, and that step sometimes crashes.
+    Every cut falls on 8 rows, so a table of values is never shared by two."""
+    each = max(8, int(limit * 2 ** 20 / (2 * cols)) // 8 * 8) if limit else rows
+    return [(i, min(i + each, rows)) for i in range(0, rows, each)]
+
 def build(args):
     import coremltools as ct
     from coremltools.converters.mil import Builder as mb
@@ -101,10 +108,14 @@ def build(args):
         bits = int(np.log2(table.shape[1]))
         rows, cols = idx.shape
         # Rows are brought to a size half precision holds well; the scale after puts them back.
-        kernel = mb.constexpr_lut_to_dense(
-            indices=idx.reshape(rows, cols, 1, 1).astype({4: types.np_uint4_dtype, 6: types.np_uint6_dtype, 8: np.uint8}[bits]),
-            lut=f16(table).reshape(table.shape[0], 1, 1, 1, 1 << bits, 1))
-        y = mb.conv(x=x, weight=kernel, pad_type="valid")
+        group = rows // table.shape[0]; made = []
+        assert group <= 8 or not args.piece, "cuts need tables of 8 rows or fewer"
+        for lo, hi in cuts(rows, cols, args.piece):
+            kernel = mb.constexpr_lut_to_dense(
+                indices=idx[lo:hi].reshape(hi - lo, cols, 1, 1).astype({4: types.np_uint4_dtype, 6: types.np_uint6_dtype, 8: np.uint8}[bits]),
+                lut=f16(table[lo // group:hi // group]).reshape(-1, 1, 1, 1, 1 << bits, 1))
+            made.append(mb.conv(x=x, weight=kernel, pad_type="valid"))
+        y = made[0] if len(made) == 1 else mb.concat(values=made, axis=1)
         return mb.mul(x=y, y=f16(scale).reshape(1, rows, 1, 1))
 
     def norm(x, scale, axis, shape):
@@ -196,10 +207,13 @@ def build_depth(args):
         else:
             import torch, shrink
             idx, table, scale = (t.cpu().numpy() for t in shrink.shrink(torch.from_numpy(w.copy()).to(shrink.dev), torch.eye(w.shape[1], device=shrink.dev), 8, args.group, plain=True))
-        k = mb.constexpr_lut_to_dense(indices=idx[:, :, None, None], lut=f16(table).reshape(-1, 1, 1, 1, 256, 1))
-        # The bias goes inside: added after the scale, coremltools trips over it.
-        y = mb.mul(x=mb.conv(x=x, weight=k, pad_type="valid", groups=groups, **({"bias": f16(bias / scale)} if bias is not None else {})), y=f16(scale).reshape(1, -1, 1, 1))
-        return y
+        made = []; group = len(idx) // len(table)
+        for lo, hi in cuts(*idx.shape, args.piece if groups == 1 else 0):
+            k = mb.constexpr_lut_to_dense(indices=idx[lo:hi, :, None, None], lut=f16(table[lo // group:hi // group]).reshape(-1, 1, 1, 1, 256, 1))
+            # The bias goes inside: added after the scale, coremltools trips over it.
+            made.append(mb.conv(x=x, weight=k, pad_type="valid", groups=groups, **({"bias": f16(bias / scale)[lo:hi]} if bias is not None else {})))
+        y = made[0] if len(made) == 1 else mb.concat(values=made, axis=1)
+        return mb.mul(x=y, y=f16(scale).reshape(1, -1, 1, 1))
 
     def norm(x, scale, axis, shape):
         # These values can be large, so they are brought under 1 before squaring.
@@ -242,7 +256,17 @@ def build_depth(args):
         # Each code book has its own answers: one convolution in 12 groups.
         # 2017 codes padded to 2024, so that rows still come in eights.
         table = np.concatenate([np.pad(weights(f"depth_embeddings.{b}.embedding.weight"), ((0, 7), (0, 0))) for b in range(12)])
-        y = big(mb.reshape(x=x, shape=[1, 12288, 1, n]), table, groups=12)
+        x = mb.reshape(x=x, shape=[1, 12288, 1, n])
+        if args.answers == "table": y = big(x, table, groups=12)
+        elif args.answers == "half": y = mb.conv(x=x, weight=f16(table)[:, :, None, None], pad_type="valid", groups=12)
+        elif args.answers == "even":
+            size = np.abs(table).max(1) / 127 + 1e-9
+            k = mb.constexpr_blockwise_shift_scale(
+                data=np.round(table / size[:, None]).astype(np.int8)[:, :, None, None], scale=np.ones((len(size), 1, 1, 1), np.float16) / np.float16(128))
+            y = mb.mul(x=mb.conv(x=x, weight=k, pad_type="valid", groups=12), y=f16(size * 128).reshape(1, -1, 1, 1))
+        else:
+            parts = mb.split(x=x, num_splits=12, axis=1)
+            y = mb.concat(values=[big(part, table[b * 2024:(b + 1) * 2024]) for b, part in enumerate(parts)], axis=1)
         y = mb.transpose(x=mb.reshape(x=y, shape=[12, 2024, n]), perm=[2, 0, 1])
         return mb.slice_by_size(x=y, begin=[0, 0, 0], size=[n, 12, 2017], name="logits")
 
@@ -257,5 +281,7 @@ if __name__ == "__main__":
     ap.add_argument("--lanes", type=int, default=1); ap.add_argument("--span", type=int, default=512)
     ap.add_argument("--bits", type=int, default=4); ap.add_argument("--group", type=int, default=8)
     ap.add_argument("--weights"); ap.add_argument("--random", action="store_true", help="for timing only")
+    ap.add_argument("--piece", type=float, default=0, help="largest kernel in MB, unpacked; 0 leaves them whole")
+    ap.add_argument("--answers", default="apart", choices=["even", "half", "apart", "table"], help="how the depth decoder's last layer is stored; table crashes Apple's converter")
     ap.add_argument("--depth", action="store_true", help="the depth decoder instead; --bits 16 or 8")
     args = ap.parse_args(); (build_depth if args.depth else build)(args)

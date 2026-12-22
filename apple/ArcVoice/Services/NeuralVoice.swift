@@ -192,8 +192,8 @@ final class NeuralVoiceModel {
         states = [first.model.makeState(), second.model.makeState()]
         lanes = Array(repeating: Lane(), count: mask.shape[0].intValue)
         span = mask.shape[3].intValue
-        depthIn = try Part(language.appendingPathComponent("depth-in.mlmodelc"), sharing: ["h": h])
-        depthPass = try Part(language.appendingPathComponent("depth-pass.mlmodelc"))
+        depthIn = try Part(language.appendingPathComponent("depth-in-2.mlmodelc"), sharing: ["h": h])
+        depthPass = try Part(language.appendingPathComponent("depth-pass-2.mlmodelc"))
         codec = try Codec(
             model: speech.appendingPathComponent("CodecDecoder-fp16.mlmodelc"),
             head: assets.appendingPathComponent("codec_head.f32.bin"))

@@ -1,5 +1,6 @@
 #if DEBUG && os(iOS) && !targetEnvironment(simulator)
 import AVFoundation
+import CoreML
 import UIKit
 
 /// Measures the Neural Engine voice on a real iPhone, screen on or locked.
@@ -94,6 +95,78 @@ enum VoiceTest {
         say(String(format: "END sentence %d, silent %.1f s in all, longest %.1f s, locked speed %.1f, %@", player.currentIndex, total, longest, NaturalVoice.processorSpeed ?? 0, memory()))
         player.pause()
         try? FileManager.default.removeItem(at: PreparedAudio.root.appendingPathComponent(book.id.uuidString))
+    }
+
+    /// `-convertTest <times> <model>...` has iOS prepare each model that many
+    /// times. Each time it is a copy with one weight nudged, so that nothing
+    /// iOS kept from before fits. Models are looked for in Documents/convert,
+    /// then among the voice's own files.
+    static var conversions: (times: Int, models: [String])? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "-convertTest"), arguments.count > at + 2, let times = Int(arguments[at + 1]) else { return nil }
+        return (times, arguments[(at + 2)...].prefix { !$0.hasPrefix("-") })
+    }
+
+    @MainActor static func startConversions() {
+        guard let (times, models) = conversions else { return }
+        UIApplication.shared.isIdleTimerDisabled = true
+        Thread {
+            let file = URL.documentsDirectory.appendingPathComponent("voice-test.txt")
+            let zero = Date(), files = FileManager.default
+            var text = ""
+            func say(_ line: String) {
+                text += String(format: "[%6.1f] ", Date().timeIntervalSince(zero)) + line + "\n"
+                try? Data(text.utf8).write(to: file)
+            }
+            let work = URL.temporaryDirectory.appendingPathComponent("convert")
+            for name in models {
+                for time in 1...times {
+                    autoreleasepool {
+                        do {
+                            var source = URL.documentsDirectory.appendingPathComponent("convert/\(name).mlmodelc")
+                            if !files.fileExists(atPath: source.path) {
+                                source = try NaturalVoice.directory().appendingPathComponent("lanes/\(name).mlmodelc")
+                            }
+                            try? files.removeItem(at: work)
+                            try files.createDirectory(at: work, withIntermediateDirectories: true)
+                            let copy = work.appendingPathComponent("\(name)-\(UUID().uuidString).mlmodelc")
+                            try files.copyItem(at: source, to: copy)
+                            let weights = try FileHandle(forUpdating: copy.appendingPathComponent("weights/weight.bin"))
+                            let spot = try weights.seekToEnd() - 4096 - 2 * UInt64.random(in: 0..<2000)
+                            try weights.seek(toOffset: spot)
+                            let old = try weights.read(upToCount: 1)?.first ?? 0
+                            try weights.seek(toOffset: spot)
+                            try weights.write(contentsOf: Data([old ^ UInt8.random(in: 1..<8)]))
+                            try weights.close()
+                            let setup = MLModelConfiguration()
+                            setup.computeUnits = .cpuAndNeuralEngine
+                            var began = Date()
+                            let model = try MLModel(contentsOf: copy, configuration: setup)
+                            let load = Date().timeIntervalSince(began)
+                            var inputs: [String: MLFeatureValue] = [:]
+                            for (key, input) in model.modelDescription.inputDescriptionsByName {
+                                guard let shape = input.multiArrayConstraint?.shape else { continue }
+                                let array = try MLMultiArray(shape: shape, dataType: .float16)
+                                array.dataPointer.initializeMemory(as: Float16.self, repeating: 0.01, count: array.count)
+                                inputs[key] = MLFeatureValue(multiArray: array)
+                            }
+                            let provider = try MLDictionaryFeatureProvider(dictionary: inputs)
+                            let state = model.modelDescription.stateDescriptionsByName.isEmpty ? nil : model.makeState()
+                            func step() throws {
+                                if let state { _ = try model.prediction(from: provider, using: state) } else { _ = try model.prediction(from: provider) }
+                            }
+                            for _ in 0..<5 { try step() }
+                            began = Date()
+                            for _ in 0..<30 { try step() }
+                            say(String(format: "%@ #%d: ready in %.1f s, step %.2f ms", name, time, load, Date().timeIntervalSince(began) / 30 * 1000))
+                        } catch { say("\(name) #\(time): FAILED \("\(error)".prefix(160))") }
+                    }
+                }
+            }
+            try? files.removeItem(at: work)
+            try? files.removeItem(at: URL.documentsDirectory.appendingPathComponent("convert"))
+            say("END, \(memory())")
+        }.start()
     }
 
     private static let lines = [
