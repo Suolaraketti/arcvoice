@@ -592,7 +592,8 @@ final class ReaderPlayer: ObservableObject {
         do {
             samples = try await engine.synthesize(
                 sentences[index], voice: voice, speed: rate,
-                after: paragraphEnds.contains(index) ? .paragraph : .sentence, forLater: true)
+                after: paragraphEnds.contains(index) ? .paragraph : .sentence, forLater: true,
+                upcoming: comingUp(after: index))
         } catch SpeechEngineError.notLoaded {
             return .done
         } catch SpeechEngineError.needsScreen {
@@ -686,7 +687,10 @@ final class ReaderPlayer: ObservableObject {
             let speed = rate
             let after: SpeechEngine.After = paragraphEnds.contains(index) ? .paragraph : .sentence
             var pieces: [(text: String, after: SpeechEngine.After)] = [(text, after)]
-            if queuedSeconds < lowBufferSeconds {
+            // The Neural Engine voice is already working on whole sentences
+            // ahead, so only the very first one is worth cutting up.
+            let speaksAhead = NaturalVoice.isNatural(voiceName) && NaturalVoice.engine == .neural
+            if queuedSeconds < (speaksAhead ? 0.5 : lowBufferSeconds) {
                 let parts = Self.clausePieces(text, shortFirst: queuedSeconds == 0)
                 pieces = parts.enumerated().map { number, part in
                     (part, number == parts.count - 1 ? after : .clause)
@@ -701,7 +705,8 @@ final class ReaderPlayer: ObservableObject {
                 do {
                     do {
                         samples = try await engine.synthesize(
-                            piece.text, voice: voiceName, speed: speed, after: piece.after)
+                            piece.text, voice: voiceName, speed: speed, after: piece.after,
+                            upcoming: pieces[(number + 1)...].map(\.text) + comingUp(after: index))
                         if readingInStandInVoice, pumpGeneration == generation { readingInStandInVoice = false }
                     } catch SpeechEngineError.needsScreen {
                         // Her voice cannot work off screen and nothing is
@@ -748,6 +753,13 @@ final class ReaderPlayer: ObservableObject {
             nextToSynthesize = index + 1
         }
         return .done
+    }
+
+    /// The next few sentences, for a voice that can work on several at once.
+    private func comingUp(after index: Int) -> [String] {
+        let last = min(index + 5, sentences.count - 1, sleepFence ?? .max)
+        guard index < last else { return [] }
+        return ((index + 1)...last).filter { rendered[$0] == nil }.map { sentences[$0] }
     }
 
     /// Keeps a rendered sentence for a while, in case the listener goes back

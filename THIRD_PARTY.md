@@ -40,8 +40,9 @@ deliberately not used anywhere in this project.
 
 The natural voice is LFM3-Audio-2B by Liquid AI, under the LFM Open License
 v1.0 (free below 10 million US dollars of annual revenue). The app downloads
-it and does not contain it. Its Neural Engine version is FluidInference's
-Core ML conversion (`lfm3-audio-2b-coreml`), under the same license.
+it and does not contain it. Its Neural Engine version is our own
+conversion, with the weights changed to 4 and 8 bits, plus the codec and tables
+of FluidInference's (`lfm3-audio-2b-coreml`), under the same license.
 `apple/ArcVoice/Services/NeuralVoice.swift` is partly adapted from
 [FluidAudio](https://github.com/FluidInference/FluidAudio), copyright
 FluidInference, Apache License 2.0

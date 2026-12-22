@@ -35,6 +35,12 @@ enum NeuralVoiceError: LocalizedError {
 ///   2. The depth decoder turns that into 12 sound codes, in three passes.
 ///   3. The codec turns all the codes into 24 kHz sound.
 ///
+/// Nearly all the time goes on fetching the language model's weights from
+/// memory, and one fetch can serve several sentences. So the models are built
+/// (tools/lfm3-ane) with several lanes, each speaking its own sentence, and
+/// spare lanes start on what comes next in the book. Four sentences take
+/// little longer than one.
+///
 /// Not thread safe: `SpeechEngine` calls it from its own queue.
 final class NeuralVoiceModel {
 
@@ -46,8 +52,6 @@ final class NeuralVoiceModel {
         static let codes = 2017
         static let end = 2016
         static let headDimension = 128
-        /// Positions the language model can hold: about 75 seconds.
-        static let span = 1024
         static let slidingWindow = 256
         static let codecMemory = 29
         static let codecRows = 6
@@ -131,9 +135,9 @@ final class NeuralVoiceModel {
     private let tokenizer: NeuralVoiceTokenizer
     private let fullRope = Rope(theta: 1_000_000, pairs: 32)
     private let slidingRope = Rope(theta: 10_000, pairs: 64)
-
-    private var states: [MLState] = []
-    private var position = 0
+    private let states: [MLState]
+    /// Positions a lane can hold, 80 ms of speech or a word or so each.
+    private let span: Int
 
     /// The model's memory after the part of the prompt that is the same for
     /// every sentence, so it is only read once per voice.
@@ -143,9 +147,29 @@ final class NeuralVoiceModel {
     }
     private var openings: [Bool: Opening] = [:]
 
+    private struct Job: Hashable {
+        let text: String
+        let male: Bool
+    }
+
+    /// One sentence on its way. Lanes are independent of each other.
+    private struct Lane {
+        var job: Job?
+        /// Still to be read before it starts speaking.
+        var words: ArraySlice<Int32> = []
+        var position = 0
+        var frames: [[Int]] = []
+        var heard: [Bool] = []
+        var random = Random(state: 0)
+    }
+    private var lanes: [Lane]
+    /// Sentences that are done, as sound codes, until they are asked for.
+    /// Nil if the sentence turned out too long.
+    private var finished: [Job: [[Int]]?] = [:]
+
     /// Where the time went in the last sentence, in seconds.
     struct Timing {
-        var prompt = 0.0
+        var steps = 0
         var language = 0.0
         var depth = 0.0
         var codec = 0.0
@@ -153,20 +177,23 @@ final class NeuralVoiceModel {
     }
     private(set) var timing = Timing()
 
-    /// - Parameter directory: holds `ane`, `coreml` and `assets` as published.
+    /// - Parameter directory: holds `lanes`, `coreml` and `assets`.
     init(directory: URL) throws {
-        let language = directory.appendingPathComponent("ane")
+        let language = directory.appendingPathComponent("lanes")
         let speech = directory.appendingPathComponent("coreml")
         let assets = directory.appendingPathComponent("assets")
-        first = try Part(language.appendingPathComponent("LFM3-L0-12-q1-S1024-lut8g8.mlmodelc"))
+        first = try Part(language.appendingPathComponent("first.mlmodelc"))
         // Both halves see the same position and masks, and the second reads
         // straight from the first one's output.
         var shared = first.arrays
         shared["x"] = first.outputs["h"]
-        second = try Part(language.appendingPathComponent("LFM3-L12-24-q1-S1024-lut8g8.mlmodelc"), sharing: shared)
-        let depth = speech.appendingPathComponent("DepthDecoder-fp16.mlmodelc")
-        depthIn = try Part(depth, function: "depth_in")
-        depthPass = try Part(depth, function: "depth_pass")
+        second = try Part(language.appendingPathComponent("second.mlmodelc"), sharing: shared)
+        guard let h = second.outputs["h"], let mask = first.arrays["mask_g"] else { throw NeuralVoiceError.damaged("lanes") }
+        states = [first.model.makeState(), second.model.makeState()]
+        lanes = Array(repeating: Lane(), count: mask.shape[0].intValue)
+        span = mask.shape[3].intValue
+        depthIn = try Part(language.appendingPathComponent("depth-in.mlmodelc"), sharing: ["h": h])
+        depthPass = try Part(language.appendingPathComponent("depth-pass.mlmodelc"))
         codec = try Codec(
             model: speech.appendingPathComponent("CodecDecoder-fp16.mlmodelc"),
             head: assets.appendingPathComponent("codec_head.f32.bin"))
@@ -191,127 +218,215 @@ final class NeuralVoiceModel {
     // MARK: - Speaking
 
     /// Speaks one sentence at 24 kHz. `keepGoing` is asked before each frame.
+    ///
+    /// `upcoming` is what will probably be asked for next, in order. Those
+    /// sentences share the work, so asking for them later takes little time.
+    /// If it is stopped halfway, everything so far is kept for next time.
     func speak(
-        _ text: String, male: Bool, seed: UInt64 = 7, keepGoing: () -> Bool = { true }
+        _ text: String, male: Bool, upcoming: [String] = [], keepGoing: () -> Bool = { true }
     ) throws -> [Float] {
         timing = Timing()
-        var clock = Date()
-        func lap(_ path: WritableKeyPath<Timing, Double>) {
-            let now = Date()
-            timing[keyPath: path] += now.timeIntervalSince(clock)
-            clock = now
-        }
-
-        try begin(male: male, keepGoing: keepGoing)
         // A line break right after the opening would join up with its own.
-        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        for token in tokenizer.encode(line + "<|im_end|>\n<|im_start|>assistant\n<|audio_start|>") {
-            guard keepGoing() else { throw NeuralVoiceError.stopped }
-            try read(token: token)
-        }
-        lap(\.prompt)
+        let clean = { (text: String) in Job(text: text.trimmingCharacters(in: .whitespacesAndNewlines), male: male) }
+        let wanted = clean(text)
+        var line: [Job] = []
+        for job in [wanted] + upcoming.map(clean) where !job.text.isEmpty && !line.contains(job) { line.append(job) }
+        // She jumped elsewhere: nobody will ask for the old sentences.
+        finished = finished.filter { line.contains($0.key) }
+        for i in lanes.indices { if let job = lanes[i].job, !line.contains(job) { lanes[i].job = nil } }
 
-        var random = Random(state: seed)
-        var heard = [Bool](repeating: false, count: Size.codebooks * Size.codes)
-        var frames: [[Int]] = []
-        while true {
+        while finished[wanted] == nil {
             guard keepGoing() else { throw NeuralVoiceError.stopped }
-            let codes = try nextFrame(random: &random, heard: heard)
-            lap(\.depth)
-            if codes.contains(Size.end) { break }
-            frames.append(codes)
-            for (book, code) in codes.enumerated() { heard[book * Size.codes + code] = true }
-            guard position < Size.span else { throw NeuralVoiceError.tooLong }
-            try read(codes: codes)
-            lap(\.language)
+            try fillLanes(from: line, keepGoing: keepGoing)
+            guard lanes.contains(where: { $0.job == wanted }) else { return [] }
+            try step()
+            try speakFrames()
         }
-        timing.frames = frames.count
-        let samples = try codec.decode(frames, keepGoing: keepGoing)
-        lap(\.codec)
+        guard let codes = finished[wanted] ?? nil else {
+            finished[wanted] = nil
+            throw NeuralVoiceError.tooLong
+        }
+        let began = Date()
+        let samples = try codec.decode(codes, keepGoing: keepGoing)
+        timing.codec += Date().timeIntervalSince(began)
+        finished[wanted] = nil
         return samples
+    }
+
+    /// Hands sentences to free lanes, the first ones first.
+    private func fillLanes(from line: [Job], keepGoing: () -> Bool) throws {
+        for (place, job) in line.enumerated() {
+            if finished[job] != nil || lanes.contains(where: { $0.job == job }) { continue }
+            var free = lanes.firstIndex { $0.job == nil }
+            if free == nil, place == 0 {
+                // The one she is waiting for goes before the furthest ahead.
+                free = lanes.indices.max { a, b in
+                    (lanes[a].job.flatMap(line.firstIndex) ?? 0) < (lanes[b].job.flatMap(line.firstIndex) ?? 0)
+                }
+            }
+            guard let free else { return }
+            try start(job, in: free, keepGoing: keepGoing)
+        }
+    }
+
+    private func start(_ job: Job, in i: Int, keepGoing: () -> Bool) throws {
+        let opening = try openings[job.male] ?? readOpening(male: job.male, keepGoing: keepGoing)
+        for (state, saved) in zip(states, opening.states) {
+            for (name, data) in saved {
+                try copy(state, name, lane: i) { slice in _ = data.copyBytes(to: slice) }
+            }
+        }
+        lanes[i] = Lane(
+            job: job, words: tokenizer.encode(job.text + "<|im_end|>\n<|im_start|>assistant\n<|audio_start|>")[...],
+            position: opening.position, heard: [Bool](repeating: false, count: Size.codebooks * Size.codes),
+            random: Random(state: 7))
+        try look(i)
+    }
+
+    /// Picks each speaking lane's next frame, from what `step` just read.
+    private func speakFrames() throws {
+        let began = Date()
+        let speaking = lanes.indices.filter { lanes[$0].job != nil && lanes[$0].words.isEmpty }
+        defer { timing.depth += Date().timeIntervalSince(began) }
+        guard !speaking.isEmpty else { return }
+        let frames = try nextFrames(for: speaking)
+        for (i, codes) in zip(speaking, frames) {
+            guard let job = lanes[i].job else { continue }
+            if codes.contains(Size.end) {
+                finished[job] = .some(lanes[i].frames)
+                lanes[i].job = nil
+                continue
+            }
+            timing.frames += 1
+            lanes[i].frames.append(codes)
+            for (book, code) in codes.enumerated() { lanes[i].heard[book * Size.codes + code] = true }
+            if lanes[i].position >= span {
+                finished[job] = .some(nil)
+                lanes[i].job = nil
+            }
+        }
     }
 
     // MARK: - The language model
 
-    private func begin(male: Bool, keepGoing: () -> Bool) throws {
-        if states.isEmpty { states = [first.model.makeState(), second.model.makeState()] }
-        if let opening = openings[male] {
-            for (part, saved) in zip([(first, states[0]), (second, states[1])], opening.states) {
-                for (name, data) in saved {
-                    part.1.withMultiArray(for: name) { array in
-                        _ = array.withUnsafeMutableBytes { target, _ in data.copyBytes(to: target) }
-                    }
-                }
-            }
-            position = opening.position
-            return
-        }
-        states = [first.model.makeState(), second.model.makeState()]
-        position = 0
+    /// Reads the part of the prompt every sentence shares, in a lane of its
+    /// own, and keeps what the model remembers of it.
+    private func readOpening(male: Bool, keepGoing: () -> Bool) throws -> Opening {
         let prompt =
             "<|startoftext|><|im_start|>system\nPerform TTS in American English using a "
             + "\(male ? "male" : "female") voice.<|im_end|>\n<|im_start|>user\n"
-        for token in tokenizer.encode(prompt) {
-            guard keepGoing() else { throw NeuralVoiceError.stopped }
-            try read(token: token)
-        }
-        openings[male] = Opening(
-            states: zip([first, second], states).map { part, state in
-                var saved: [String: Data] = [:]
-                for name in part.model.modelDescription.stateDescriptionsByName.keys {
-                    state.withMultiArray(for: name) { array in
-                        saved[name] = array.withUnsafeBytes { Data($0) }
-                    }
-                }
-                return saved
-            }, position: position)
-    }
-
-    private func read(token: Int32) throws {
-        let x = try first.input("x")
-        words.withUnsafeBytes { raw in
-            let table = raw.bindMemory(to: Float16.self).baseAddress!
-            x.update(from: table + Int(token) * Size.hidden, count: Size.hidden)
-        }
-        try step()
-    }
-
-    private func read(codes: [Int]) throws {
-        var sum = [Float](repeating: 0, count: Size.hidden)
-        sounds.withUnsafeBytes { raw in
-            let table = raw.bindMemory(to: Float16.self).baseAddress!
-            for (book, code) in codes.enumerated() {
-                let row = table + (book * Size.codes + code) * Size.hidden
-                for i in 0..<Size.hidden { sum[i] += Float(row[i]) }
+        // Other lanes would move on a step without this one's say, so they
+        // start over. It happens once for each voice.
+        for i in lanes.indices { lanes[i].job = nil }
+        for (state, part) in zip(states, [first, second]) {
+            for name in part.model.modelDescription.stateDescriptionsByName.keys where name.hasPrefix("c") {
+                try copy(state, name, lane: 0) { slice in memset(slice.baseAddress!, 0, slice.count) }
             }
         }
-        let x = try first.input("x")
-        for i in 0..<Size.hidden { x[i] = Float16(sum[i]) }
-        try step()
+        lanes[0] = Lane(job: Job(text: "", male: male), words: tokenizer.encode(prompt)[...])
+        try look(0)
+        while !lanes[0].words.isEmpty {
+            guard keepGoing() else {
+                lanes[0].job = nil
+                throw NeuralVoiceError.stopped
+            }
+            try step()
+        }
+        let opening = Opening(
+            states: try zip([first, second], states).map { part, state in
+                var saved: [String: Data] = [:]
+                for full in part.model.modelDescription.stateDescriptionsByName.keys where !full.contains("_") || full.hasSuffix("_0") {
+                    let name = String(full.prefix { $0 != "_" })
+                    try copy(state, name, lane: 0) { slice in saved[name] = Data(slice) }
+                }
+                return saved
+            }, position: lanes[0].position)
+        lanes[0].job = nil
+        openings[male] = opening
+        return opening
     }
 
-    /// Reads one position. The result is in the second half's output.
-    private func step() throws {
-        guard position < Size.span else { throw NeuralVoiceError.tooLong }
-        fullRope.fill(cos: try first.input("cos_g"), sin: try first.input("sin_g"), position: position)
-        slidingRope.fill(cos: try first.input("cos_s"), sin: try first.input("sin_s"), position: position)
-        let mask = try first.input("mask_g")
-        let slot = try first.input("onehot")
-        for i in 0..<Size.span {
-            mask[i] = i <= position ? 0 : Self.hiddenFromView
-            slot[i] = i == position ? 1 : 0
+    /// One lane's part of one of the model's memories. Attention memories
+    /// come in blocks of a few lanes: `k2_0` for the first ones, then `k2_1`.
+    private func copy(_ state: MLState, _ name: String, lane: Int, with body: (UnsafeMutableRawBufferPointer) throws -> Void) throws {
+        func use(_ full: String, _ lane: (Int) -> Int) throws {
+            try state.withMultiArray(for: full) { array in
+                let size = array.strides[0].intValue * 2
+                try body(UnsafeMutableRawBufferPointer(start: array.dataPointer + lane(array.shape[0].intValue) * size, count: size))
+            }
         }
-        // The window's last entry is this position; the ones before it are
-        // the positions leading up to it, as far back as there are any.
-        let window = try first.input("mask_s")
-        for i in 0...Size.slidingWindow {
-            let key = position - Size.slidingWindow + i
-            window[i] = key >= 0 && key > position - Size.slidingWindow ? 0 : Self.hiddenFromView
+        if name.hasPrefix("c") { return try use(name) { _ in lane } }
+        var each = 0
+        state.withMultiArray(for: name + "_0") { each = $0.shape[0].intValue }
+        try use("\(name)_\(lane / each)") { _ in lane % each }
+    }
+
+    /// Sets what a lane sees to everything before its position.
+    private func look(_ i: Int) throws {
+        let position = lanes[i].position
+        let mask = try first.input("mask_g") + i * span
+        let slot = try first.input("slot_g") + i * span
+        for k in 0..<span { mask[k] = k < position ? 0 : Self.hiddenFromView; slot[k] = 0 }
+        let window = try first.input("mask_s") + i * Size.slidingWindow
+        let turn = try first.input("slot_s") + i * Size.slidingWindow
+        for k in 0..<Size.slidingWindow { window[k] = k < position ? 0 : Self.hiddenFromView; turn[k] = 0 }
+    }
+
+    /// Every busy lane reads one position: a word, or what it just said.
+    private func step() throws {
+        let began = Date()
+        let count = lanes.count
+        let x = try first.input("x")
+        for i in lanes.indices where lanes[i].job != nil {
+            let position = lanes[i].position
+            guard position < span else { throw NeuralVoiceError.tooLong }
+            fullRope.fill(
+                cos: try first.input("cos_g") + i * Size.headDimension,
+                sin: try first.input("sin_g") + i * Size.headDimension, position: position)
+            slidingRope.fill(
+                cos: try first.input("cos_s") + i * Size.headDimension,
+                sin: try first.input("sin_s") + i * Size.headDimension, position: position)
+            for (names, size) in [(("mask_g", "slot_g"), span), (("mask_s", "slot_s"), Size.slidingWindow)] {
+                let slot = try first.input(names.1) + i * size
+                // The sliding window goes round: the newest replaces the oldest.
+                if position > 0 { slot[(position - 1) % size] = 0 }
+                slot[position % size] = 1
+                try first.input(names.0)[i * size + position % size] = 0
+            }
+            if let word = lanes[i].words.popFirst() {
+                #if TRACE
+                trace?([word])
+                #endif
+                words.withUnsafeBytes { raw in
+                    let row = raw.bindMemory(to: Float16.self).baseAddress! + Int(word) * Size.hidden
+                    for c in 0..<Size.hidden { x[c * count + i] = row[c] }
+                }
+            } else if let codes = lanes[i].frames.last {
+                #if TRACE
+                trace?(codes.map(Int32.init))
+                #endif
+                var sum = [Float](repeating: 0, count: Size.hidden)
+                sounds.withUnsafeBytes { raw in
+                    let table = raw.bindMemory(to: Float16.self).baseAddress!
+                    for (book, code) in codes.enumerated() {
+                        let row = table + (book * Size.codes + code) * Size.hidden
+                        for c in 0..<Size.hidden { sum[c] += Float(row[c]) }
+                    }
+                }
+                for c in 0..<Size.hidden { x[c * count + i] = Float16(sum[c]) }
+            }
+            lanes[i].position += 1
         }
         try first.run(states[0])
         try second.run(states[1])
-        position += 1
+        timing.language += Date().timeIntervalSince(began)
+        timing.steps += 1
     }
+
+    #if TRACE
+    /// For tools/lfm3-ane: sees everything the language model reads.
+    var trace: (([Int32]) -> Void)?
+    #endif
 
     private static let hiddenFromView: Float16 = -30_000
 
@@ -355,34 +470,38 @@ final class NeuralVoiceModel {
         mutating func unit() -> Float { (Float(next() >> 40) + 0.5) / 16_777_216 }
     }
 
-    /// The 12 codes of the next frame: four at a time, in a random order,
-    /// each pass knowing the ones before it.
-    private func nextFrame(random: inout Random, heard: [Bool]) throws -> [Int] {
-        try depthIn.input("h").update(from: try second.output("h"), count: Size.hidden)
+    /// The 12 codes of each lane's next frame: four at a time, in a random
+    /// order, each pass knowing the ones before it.
+    private func nextFrames(for speaking: [Int]) throws -> [[Int]] {
         try depthIn.run()
         let base = try depthIn.output("din")
         let slots = try depthPass.input("slots")
         let logits = try depthPass.output("logits")
-        let order = Array(0..<Size.codebooks).shuffled(using: &random)
-        var codes = [Int?](repeating: nil, count: Size.codebooks)
+        let orders = speaking.map { Array(0..<Size.codebooks).shuffled(using: &lanes[$0].random) }
+        var codes = speaking.map { _ in [Int?](repeating: nil, count: Size.codebooks) }
         for pass in 0..<3 {
             depthTables.withUnsafeBytes { raw in
                 let table = raw.bindMemory(to: Float16.self).baseAddress!
-                for book in 0..<Size.codebooks {
-                    // The table's last row stands for "not known yet".
-                    let row = codes[book].map { book * Size.codes + $0 } ?? Size.codebooks * Size.codes
-                    let add = table + row * Size.depth
-                    let from = base + book * Size.depth
-                    let to = slots + book * Size.depth
-                    for i in 0..<Size.depth { to[i] = from[i] + add[i] }
+                for (n, i) in speaking.enumerated() {
+                    for book in 0..<Size.codebooks {
+                        // The table's last row stands for "not known yet".
+                        let row = codes[n][book].map { book * Size.codes + $0 } ?? Size.codebooks * Size.codes
+                        let add = table + row * Size.depth
+                        let at = (i * Size.codebooks + book) * Size.depth
+                        for c in 0..<Size.depth { slots[at + c] = base[at + c] + add[c] }
+                    }
                 }
             }
             try depthPass.run()
-            for book in order[(4 * pass)..<(4 * pass + 4)] {
-                codes[book] = pick(logits + book * Size.codes, book: book, heard: heard, random: &random)
+            for (n, i) in speaking.enumerated() {
+                for book in orders[n][(4 * pass)..<(4 * pass + 4)] {
+                    codes[n][book] = pick(
+                        logits + (i * Size.codebooks + book) * Size.codes, book: book, heard: lanes[i].heard,
+                        random: &lanes[i].random)
+                }
             }
         }
-        return codes.compactMap { $0 }
+        return codes.map { $0.compactMap { $0 } }
     }
 
     /// The model's own settings: codes already heard in this sentence are a

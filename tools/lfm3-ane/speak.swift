@@ -29,16 +29,19 @@ let arguments = CommandLine.arguments
 var start = Date()
 let voice = try NeuralVoiceModel(directory: URL(fileURLWithPath: arguments[1]))
 print(String(format: "loaded in %.1f s", Date().timeIntervalSince(start)))
+var total = 0.0, spent = 0.0
 for (number, text) in arguments.dropFirst(3).enumerated() {
     start = Date()
-    let samples = try voice.speak(text, male: false)
+    let samples = try voice.speak(text, male: false, upcoming: Array(arguments.dropFirst(4 + number)))
     let took = Date().timeIntervalSince(start)
     let audio = Double(samples.count) / 24000
     let t = voice.timing
-    let each = 1000 / Double(max(t.frames, 1))
+    total += audio; spent += took
+    let each = 1000 / Double(max(t.steps, 1))
     print(String(
-        format: "%d: %.2f s of audio in %.2f s = %.2fx | prompt %.0f ms, per frame: language %.1f, depth %.1f, codec %.1f ms",
-        number + 1, audio, took, audio / took, t.prompt * 1000, t.language * each, t.depth * each, t.codec * each))
+        format: "%d: %.2f s of audio in %.2f s | %d steps, %d frames, per step: language %.1f, depth %.1f ms; codec %.0f ms",
+        number + 1, audio, took, t.steps, t.frames, t.language * each, t.depth * each, t.codec * 1000))
     try wav(samples).write(to: URL(fileURLWithPath: arguments[2]).appendingPathComponent("ane\(number + 1).wav"))
 }
+print(String(format: "all: %.1f s of audio in %.1f s = %.2fx", total, spent, total / spent))
 print("peak memory \(memory()) MB, graphics jobs \(gpuCommits())")

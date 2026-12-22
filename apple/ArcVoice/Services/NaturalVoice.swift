@@ -10,7 +10,7 @@ import llama
 /// The natural voice: Liquid's LFM3-Audio, the one she picked by ear over
 /// every other voice. It comes in two versions:
 ///
-/// - `neural` (2.4 GB) runs on the Neural Engine, which an app may use with
+/// - `neural` (1.6 GB) runs on the Neural Engine, which an app may use with
 ///   the phone locked: on iOS 27 with the background inference entitlement,
 ///   which ArcVoice has. New iPhones try this one first (`NeuralVoice.swift`).
 /// - `graphics` (1.4 GB) runs on the graphics chip, on Macs and on iPhones
@@ -57,14 +57,39 @@ enum NaturalVoice {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: engineKey) }
     }
 
-    /// iPhones with 8 GB of memory (they report a little under), which are
-    /// also the ones with a fast enough Neural Engine.
+    /// iPhones that can hold it, once its files are online or on the phone.
+    /// Whether it is fast enough is measured before it is used.
     private static var mayRunNeural: Bool {
         #if os(iOS) && !targetEnvironment(simulator)
-        return ProcessInfo.processInfo.physicalMemory >= 7_000_000_000
+        return deviceCanRunIt && (neuralAddress != nil || complete(neuralFiles))
         #else
         return false
         #endif
+    }
+
+    /// The model starts to stumble over its words after about 18 seconds, in
+    /// every version of it. So a very long sentence is read in parts of about
+    /// 10 seconds, cut where a reader would take a breath.
+    static func parts(of text: String) -> [String] {
+        let all = Array(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard all.count > 220 else { return [String(all)] }
+        let size = Double(all.count) / (Double(all.count) / 180).rounded(.up)
+        var parts: [String] = []
+        var start = 0
+        while Double(all.count - start) > size * 1.25 {
+            let target = start + Int(size)
+            let near = (start + Int(size * 0.6))..<min(start + Int(size * 1.25), all.count - 20)
+            // After a mark and before a space, as close to the target as can be.
+            func best(_ marks: String) -> Int? {
+                near.filter { marks.contains(all[$0]) && (all[$0 + 1] == " " || "\u{2014}\u{2013}".contains(all[$0])) }
+                    .min { abs($0 - target) < abs($1 - target) }.map { $0 + 1 }
+            }
+            guard let cut = best(";:\u{2014}\u{2013}.!?") ?? best(",") ?? near.last(where: { all[$0] == " " }) else { break }
+            parts.append(String(all[start..<cut]))
+            start = cut
+        }
+        parts.append(String(all[start...]))
+        return parts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     /// Set when iOS refused the Neural Engine off screen, until the app is
@@ -146,36 +171,45 @@ enum NaturalVoice {
 
     static var files: [RemoteFile] { engine == .neural ? neuralFiles : graphicsFiles }
 
-    /// FluidInference's Core ML conversion, fixed to one revision. Speech
-    /// recognition and the text head are left out.
+    /// Our own Neural Engine version, built by tools/lfm3-ane. It is not
+    /// online yet, so no device is offered it: `neuralAddress` is where the
+    /// files will be. Until then they can be put on a phone by hand.
+    private static let neuralAddress: String? = nil
+
     private static let neuralFiles: [RemoteFile] = {
-        let base = "https://huggingface.co/FluidInference/lfm3-audio-2b-coreml/resolve/"
-            + "e5259314f4efec09e4fc1011ac92795c26bceb1f/"
         let sizes: KeyValuePairs<String, Int64> = [
-            "ane/LFM3-L0-12-q1-S1024-lut8g8.mlmodelc/analytics/coremldata.bin": 243,
-            "ane/LFM3-L0-12-q1-S1024-lut8g8.mlmodelc/coremldata.bin": 983,
-            "ane/LFM3-L0-12-q1-S1024-lut8g8.mlmodelc/model.mil": 302_952,
-            "ane/LFM3-L0-12-q1-S1024-lut8g8.mlmodelc/weights/weight.bin": 755_997_952,
-            "ane/LFM3-L12-24-q1-S1024-lut8g8.mlmodelc/analytics/coremldata.bin": 243,
-            "ane/LFM3-L12-24-q1-S1024-lut8g8.mlmodelc/coremldata.bin": 1_027,
-            "ane/LFM3-L12-24-q1-S1024-lut8g8.mlmodelc/model.mil": 319_954,
-            "ane/LFM3-L12-24-q1-S1024-lut8g8.mlmodelc/weights/weight.bin": 749_513_664,
-            "coreml/DepthDecoder-fp16.mlmodelc/analytics/coremldata.bin": 243,
-            "coreml/DepthDecoder-fp16.mlmodelc/coremldata.bin": 243,
-            "coreml/DepthDecoder-fp16.mlmodelc/metadata.json": 4_197,
-            "coreml/DepthDecoder-fp16.mlmodelc/model.mil": 88_088,
-            "coreml/DepthDecoder-fp16.mlmodelc/weights/weight.bin": 167_809_600,
-            "coreml/CodecDecoder-fp16.mlmodelc/analytics/coremldata.bin": 243,
+            "lanes/first.mlmodelc/coremldata.bin": 1_081,
+            "lanes/first.mlmodelc/metadata.json": 10_668,
+            "lanes/first.mlmodelc/model.mil": 266_761,
+            "lanes/first.mlmodelc/weights/weight.bin": 370_297_088,
+            "lanes/first.mlmodelc/analytics/coremldata.bin": 243,
+            "lanes/second.mlmodelc/coremldata.bin": 1_129,
+            "lanes/second.mlmodelc/metadata.json": 10_956,
+            "lanes/second.mlmodelc/model.mil": 276_341,
+            "lanes/second.mlmodelc/weights/weight.bin": 367_125_504,
+            "lanes/second.mlmodelc/analytics/coremldata.bin": 243,
+            "lanes/depth-in.mlmodelc/coremldata.bin": 304,
+            "lanes/depth-in.mlmodelc/metadata.json": 1_676,
+            "lanes/depth-in.mlmodelc/model.mil": 2_589,
+            "lanes/depth-in.mlmodelc/weights/weight.bin": 26_001_728,
+            "lanes/depth-in.mlmodelc/analytics/coremldata.bin": 243,
+            "lanes/depth-pass.mlmodelc/coremldata.bin": 310,
+            "lanes/depth-pass.mlmodelc/metadata.json": 2_179,
+            "lanes/depth-pass.mlmodelc/model.mil": 82_234,
+            "lanes/depth-pass.mlmodelc/weights/weight.bin": 62_264_320,
+            "lanes/depth-pass.mlmodelc/analytics/coremldata.bin": 243,
             "coreml/CodecDecoder-fp16.mlmodelc/coremldata.bin": 785,
             "coreml/CodecDecoder-fp16.mlmodelc/metadata.json": 16_902,
             "coreml/CodecDecoder-fp16.mlmodelc/model.mil": 714_229,
             "coreml/CodecDecoder-fp16.mlmodelc/weights/weight.bin": 71_324_608,
-            "assets/tokenizer.json": 17_908_634,
+            "coreml/CodecDecoder-fp16.mlmodelc/analytics/coremldata.bin": 243,
+            "assets/codebook_embedding.f16.bin": 99_139_584,
             "assets/codec_head.f32.bin": 2_635_784,
             "assets/depth_tables.f16.bin": 49_571_840,
-            "assets/codebook_embedding.f16.bin": 99_139_584,
             "assets/embed_tokens.f16.bin": 524_288_000,
+            "assets/tokenizer.json": 17_908_634,
         ]
+        let base = neuralAddress ?? "https://localhost/"
         return sizes.map { RemoteFile(name: $0.key, url: URL(string: base + $0.key)!, bytes: $0.value) }
     }()
 
@@ -194,7 +228,7 @@ enum NaturalVoice {
 
     static var downloadBytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
 
-    /// "2.4 GB".
+    /// "1.6 GB".
     static var downloadSize: String {
         String(format: "%.1f GB", Double(downloadBytes) / 1_000_000_000)
     }
@@ -214,7 +248,9 @@ enum NaturalVoice {
         return directory
     }
 
-    static var isDownloaded: Bool {
+    static var isDownloaded: Bool { complete(files) }
+
+    private static func complete(_ files: [RemoteFile]) -> Bool {
         guard let directory = try? directory(create: false) else { return false }
         return files.allSatisfy { file in
             let size = (try? directory.appendingPathComponent(file.name).resourceValues(forKeys: [.fileSizeKey]))?

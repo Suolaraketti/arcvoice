@@ -48,12 +48,15 @@ reaches every device at once.
   position is written every 20 seconds while reading on (at once on a pause
   or a jump).
 - The natural voice (LFM3-Audio), an optional download in two versions:
-  - Neural Engine (2.4 GB, iPhones with 8 GB of memory, tried first there).
-    Reads on live with the phone locked: 1.7 to 1.9x real time on an M3, no
-    graphics chip at all. On iOS 27 this needs the Background Inference
-    entitlement (`apple/ArcVoice.entitlements`), which must also be switched
-    on for the app's identifier in Apple's developer portal. Not yet measured
-    on an iPhone. See `Services/NeuralVoice.swift` and `tools/lfm3-ane`.
+  - Neural Engine (1.6 GB, iPhones with 6 GB of memory or more). Our own
+    build of the model: it speaks four sentences at once, 6 to 8x real time
+    on an M3, with no graphics chip, so it reads on live with the phone
+    locked. On iOS 27 this needs the Background Inference entitlement
+    (`apple/ArcVoice.entitlements`), which must also be switched on for the
+    app's identifier in Apple's developer portal. Not yet run on an iPhone,
+    and its files are not online yet, so no device is offered it
+    (`neuralAddress` in `Services/NaturalVoice.swift`). See
+    `Services/NeuralVoice.swift` and `tools/lfm3-ane`.
   - Graphics chip (1.4 GB, Macs, and iPhones where the other is too slow).
     About 3x real time on an M3, but iOS only allows it on screen. On battery
     it saves an hour ahead, on the charger the whole book, and off screen it

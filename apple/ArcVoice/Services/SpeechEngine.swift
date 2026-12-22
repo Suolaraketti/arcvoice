@@ -155,12 +155,16 @@ actor SpeechEngine {
     /// the caller decides what to read with instead. With `forLater`, it
     /// works off screen too, on the processor and slower than it speaks:
     /// for audio to save, not for a listener who is waiting.
+    ///
+    /// `upcoming` is what will probably be asked for next. On the Neural
+    /// Engine the natural voice speaks several sentences for little more
+    /// than the time of one, so it starts on those too.
     func synthesize(
-        _ text: String, voice: String, speed: Float, after: After, forLater: Bool = false
+        _ text: String, voice: String, speed: Float, after: After, forLater: Bool = false, upcoming: [String] = []
     ) async throws -> [Float] {
         guard let engine else { throw SpeechEngineError.notLoaded }
         if NaturalVoice.isNatural(voice), voices.contains(where: { $0.id == voice }) {
-            return try await speakNaturally(text, voice: voice, speed: speed, after: after, forLater: forLater)
+            return try await speakNaturally(text, voice: voice, speed: speed, after: after, forLater: forLater, upcoming: upcoming)
         }
         let chosen = voices.contains { $0.id == voice } ? voice : Self.defaultVoice
         var samples: UnsafeMutablePointer<Float>?
@@ -220,11 +224,15 @@ actor SpeechEngine {
     }
 
     private func speakNaturally(
-        _ text: String, voice: String, speed: Float, after: After, forLater: Bool
+        _ text: String, voice: String, speed: Float, after: After, forLater: Bool, upcoming: [String]
     ) async throws -> [Float] {
         let male = voice.hasSuffix("/male")
+        let parts = NaturalVoice.parts(of: text)
+        let breath = [Float](repeating: 0, count: Int(Self.sampleRate * 0.1))
         let started: ContinuousClock.Instant
         let offScreen: Bool
+        /// Seconds of speech made, which may be for other sentences too.
+        var made: Double?
         var samples: [Float]
         if NaturalVoice.engine == .neural {
             offScreen = !ScreenGate.shared.isOnScreen
@@ -234,7 +242,16 @@ actor SpeechEngine {
             do {
                 let model = try await neuralModel()
                 started = .now
-                samples = try model.speak(text, male: male, keepGoing: { !Task.isCancelled })
+                let next = upcoming.flatMap(NaturalVoice.parts)
+                samples = []
+                var frames = 0
+                for (number, part) in parts.enumerated() {
+                    if number > 0 { samples += breath }
+                    samples += try model.speak(
+                        part, male: male, upcoming: parts[(number + 1)...] + next, keepGoing: { !Task.isCancelled })
+                    frames += model.timing.frames
+                }
+                made = Double(frames) * 0.08
             } catch NeuralVoiceError.stopped {
                 throw SpeechEngineError.interrupted
             } catch NeuralVoiceError.tooLong {
@@ -250,14 +267,20 @@ actor SpeechEngine {
             let natural = try naturalModel(mayUseProcessor: forLater)
             offScreen = natural.onProcessor
             started = .now
-            samples = try natural.speak(text, male: male)
+            samples = []
+            for (number, part) in parts.enumerated() {
+                if number > 0 { samples += breath }
+                samples += try natural.speak(part, male: male)
+            }
         }
-        if offScreen {
+        let audio = made ?? Double(samples.count) / Self.sampleRate
+        // Under a second of speech made says little about the speed.
+        if offScreen, made == nil || audio >= 1 {
             // How fast this device manages off screen, to know if it is worth it.
             let took = started.duration(to: .now) / .seconds(1)
-            let now = Double(samples.count) / Self.sampleRate / max(took, 0.001)
+            let now = audio / max(took, 0.001)
             // Short sentences are slower for their length, so they count less.
-            let weight = min(0.3, Double(samples.count) / Self.sampleRate / 30)
+            let weight = min(0.3, audio / 30)
             let before = NaturalVoice.processorSpeed
                 ?? (NaturalVoice.engine == .neural ? NaturalVoice.measuredSpeed : nil) ?? now
             NaturalVoice.processorSpeed = before * (1 - weight) + now * weight
@@ -295,23 +318,25 @@ actor SpeechEngine {
     /// it carries the one-off cost of loading the model.
     func measureNaturalVoice() async throws -> Double {
         guard engine != nil else { throw SpeechEngineError.notLoaded }
-        let speak: (String) throws -> [Float]
+        let speak: (String, [String]) throws -> [Float]
         if NaturalVoice.engine == .neural {
             let model = try await neuralModel()
-            speak = { try model.speak($0, male: false) }
+            speak = { try model.speak($0, male: false, upcoming: $1) }
         } else {
             let model = try naturalModel(mayUseProcessor: false)
-            speak = { try model.speak($0, male: false) }
+            speak = { line, _ in try model.speak(line, male: false) }
         }
-        _ = try speak("Ready.")
+        _ = try speak("Ready.", [])
         let lines = [
             "She looked up from the letter, and for a moment neither of them said a word.",
             "The rain had stopped by the time they reached the old house at the end of the lane.",
+            "Nobody had lit the lamps, so they stood in the hall and listened to the clock.",
+            "Then a door opened upstairs, and somebody laughed as if nothing had ever been wrong.",
         ]
         var audio = 0.0
         let started = ContinuousClock.now
-        for line in lines {
-            audio += Double(try speak(line).count) / Self.sampleRate
+        for (number, line) in lines.enumerated() {
+            audio += Double(try speak(line, Array(lines[(number + 1)...])).count) / Self.sampleRate
         }
         let took = started.duration(to: .now)
         let seconds = Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
